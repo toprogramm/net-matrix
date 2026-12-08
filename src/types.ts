@@ -13,6 +13,7 @@ export interface DevicePool {
   name: string;
   vlan: string;
   subnet: string;
+  domain?: string;
   kind: PoolKind;
   description?: string;
   hosts: HostItem[];

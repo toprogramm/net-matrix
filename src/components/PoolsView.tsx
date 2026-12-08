@@ -24,6 +24,19 @@ function parseIpv4Host(ip: string): { prefix: string; lastOctet: string } | null
   return { prefix: `${a}.${b}.${c}`, lastOctet: String(d) };
 }
 
+function normalizeDomain(raw?: string): string {
+  return (raw || '').trim().replace(/^\.+|\.+$/g, '');
+}
+
+function applyDomainToHostname(hostname: string | undefined, domain: string): string | undefined {
+  const trimmed = (hostname || '').trim();
+  if (!trimmed) return hostname;
+  const dotIdx = trimmed.indexOf('.');
+  const shortName = dotIdx === -1 ? trimmed : trimmed.slice(0, dotIdx);
+  if (!shortName) return hostname;
+  return `${shortName}.${domain}`;
+}
+
 interface PoolsViewProps {
   pools: DevicePool[];
   onChange: (pools: DevicePool[]) => void;
@@ -64,6 +77,7 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
     | null
   >(null);
   const [syncedPoolId, setSyncedPoolId] = useState<string | null>(null);
+  const [syncedDomainPoolId, setSyncedDomainPoolId] = useState<string | null>(null);
 
   const openNewPool = () => {
     setIsNewPool(true);
@@ -72,6 +86,7 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
       name: '',
       vlan: '',
       subnet: '',
+      domain: '',
       kind: 'internal',
       description: '',
       hosts: [],
@@ -81,10 +96,14 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
   const savePool = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingPool || !editingPool.name.trim()) return;
+    const normalized: DevicePool = {
+      ...editingPool,
+      domain: normalizeDomain(editingPool.domain) || undefined,
+    };
     if (isNewPool) {
-      onChange([...pools, editingPool]);
+      onChange([...pools, normalized]);
     } else {
-      onChange(pools.map((p) => (p.id === editingPool.id ? editingPool : p)));
+      onChange(pools.map((p) => (p.id === normalized.id ? normalized : p)));
     }
     setEditingPool(null);
     setIsNewPool(false);
@@ -187,6 +206,31 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
     }, 1800);
   };
 
+  const syncHostsToDomain = (pool: DevicePool) => {
+    const domain = normalizeDomain(pool.domain);
+    if (!domain) return;
+    if (editingHost?.poolId === pool.id) {
+      setEditingHost(null);
+    }
+    onChange(
+      pools.map((p) =>
+        p.id === pool.id
+          ? {
+              ...p,
+              hosts: p.hosts.map((h) => ({
+                ...h,
+                hostname: applyDomainToHostname(h.hostname, domain),
+              })),
+            }
+          : p
+      )
+    );
+    setSyncedDomainPoolId(pool.id);
+    window.setTimeout(() => {
+      setSyncedDomainPoolId((cur) => (cur === pool.id ? null : cur));
+    }, 1800);
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -222,6 +266,15 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
                 }).length
               : 0;
             const justSynced = syncedPoolId === pool.id;
+            const poolDomain = normalizeDomain(pool.domain);
+            const hostsWithHostnameCount = pool.hosts.filter((h) => Boolean(h.hostname?.trim())).length;
+            const outdatedDomainCount = poolDomain
+              ? pool.hosts.filter((h) => {
+                  const next = applyDomainToHostname(h.hostname, poolDomain);
+                  return Boolean(h.hostname?.trim()) && next !== h.hostname?.trim();
+                }).length
+              : 0;
+            const justSyncedDomain = syncedDomainPoolId === pool.id;
 
             return (
               <div
@@ -272,44 +325,86 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
                     <span className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-2.5 py-1 font-medium text-slate-700 dark:text-slate-300">
                       Подсеть: <span className="ml-1 font-mono font-semibold text-slate-900 dark:text-slate-100">{pool.subnet || '—'}</span>
                     </span>
+                    {poolDomain && (
+                      <span className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-2.5 py-1 font-medium text-slate-700 dark:text-slate-300">
+                        Домен: <span className="ml-1 font-mono font-semibold text-slate-900 dark:text-slate-100">{poolDomain}</span>
+                      </span>
+                    )}
                   </div>
 
                   {/* Hosts list */}
                   <div className="pt-1">
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                       <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Хосты ({pool.hosts.length})
                       </span>
-                      {subnetPrefix && pool.hosts.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => syncHostsToSubnet(pool)}
-                          disabled={outdatedHostsCount === 0 && !justSynced}
-                          title={
-                            outdatedHostsCount > 0
-                              ? `Перенести IPv4-хосты в подсеть ${subnetPrefix}.x (последний октет сохранится)`
-                              : `Все IPv4-хосты уже в подсети ${subnetPrefix}.x`
-                          }
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer disabled:cursor-default ${
-                            justSynced
-                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
-                              : outdatedHostsCount > 0
-                              ? 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70 hover:bg-indigo-100 dark:hover:bg-indigo-900/60'
-                              : 'border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 opacity-70'
-                          }`}
-                        >
-                          {justSynced ? (
-                            <>
-                              <Check className="w-3 h-3" />
-                              Обновлено
-                            </>
-                          ) : (
-                            <>
-                              <RefreshCw className="w-3 h-3" />
-                              Обновить по подсети
-                            </>
+                      {pool.hosts.length > 0 && (subnetPrefix || poolDomain) && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {subnetPrefix && (
+                            <button
+                              type="button"
+                              onClick={() => syncHostsToSubnet(pool)}
+                              disabled={outdatedHostsCount === 0 && !justSynced}
+                              title={
+                                outdatedHostsCount > 0
+                                  ? `Перенести IPv4-хосты в подсеть ${subnetPrefix}.x (последний октет сохранится)`
+                                  : `Все IPv4-хосты уже в подсети ${subnetPrefix}.x`
+                              }
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer disabled:cursor-default ${
+                                justSynced
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
+                                  : outdatedHostsCount > 0
+                                  ? 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70 hover:bg-indigo-100 dark:hover:bg-indigo-900/60'
+                                  : 'border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 opacity-70'
+                              }`}
+                            >
+                              {justSynced ? (
+                                <>
+                                  <Check className="w-3 h-3" />
+                                  Обновлено
+                                </>
+                              ) : (
+                                <>
+                                  <RefreshCw className="w-3 h-3" />
+                                  Обновить по подсети
+                                </>
+                              )}
+                            </button>
                           )}
-                        </button>
+                          {poolDomain && (
+                            <button
+                              type="button"
+                              onClick={() => syncHostsToDomain(pool)}
+                              disabled={outdatedDomainCount === 0 && !justSyncedDomain}
+                              title={
+                                hostsWithHostnameCount === 0
+                                  ? 'У хостов не указан hostname'
+                                  : outdatedDomainCount > 0
+                                  ? `Применить домен .${poolDomain} ко всем хостам с hostname (короткое имя сохранится)`
+                                  : `Все хосты с hostname уже в домене ${poolDomain}`
+                              }
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer disabled:cursor-default ${
+                                justSyncedDomain
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
+                                  : outdatedDomainCount > 0
+                                  ? 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70 hover:bg-indigo-100 dark:hover:bg-indigo-900/60'
+                                  : 'border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 opacity-70'
+                              }`}
+                            >
+                              {justSyncedDomain ? (
+                                <>
+                                  <Check className="w-3 h-3" />
+                                  Домен обновлён
+                                </>
+                              ) : (
+                                <>
+                                  <Globe className="w-3 h-3" />
+                                  Обновить домен
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                     {pool.hosts.length > 0 && (
@@ -573,6 +668,19 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Домен пула (опционально)
+                </label>
+                <input
+                  type="text"
+                  value={editingPool.domain || ''}
+                  onChange={(e) => setEditingPool({ ...editingPool, domain: e.target.value })}
+                  placeholder="Например: corp.local"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                />
               </div>
 
               <div>
