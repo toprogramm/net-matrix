@@ -151,10 +151,13 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  // Не отзываем Blob URL синхронно: если браузер открывает диалог «Сохранить как»
+  // (например, при перезаписи существующего JSON), ранний revoke даёт файл 0 КБ.
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export async function copyToClipboard(text: string): Promise<void> {

@@ -6,6 +6,7 @@ import {
   RefreshCw,
   Save,
   Plus,
+  Pencil,
   Trash2,
   Table2,
   Layers,
@@ -16,27 +17,55 @@ import {
   Moon,
 } from 'lucide-react';
 import { NetEnvironment } from './types';
-import { BUILT_IN_ENVIRONMENTS } from './data/citrixPreset';
+import { BUILT_IN_ENVIRONMENTS, BUILT_IN_FILE_NAMES } from './data/citrixPreset';
 import { MatrixView } from './components/MatrixView';
 import { PoolsView } from './components/PoolsView';
 import { ExportView } from './components/ExportView';
 import { ConfirmModal } from './components/ConfirmModal';
+import { ImportConflict, ImportConflictModal } from './components/ImportConflictModal';
 import { downloadTextFile } from './utils/export';
 import {
   FileSystemDirectoryHandleLike,
   FileSystemFileHandleLike,
+  loadStoredHandles,
   pickDirectoryHandle,
   pickJsonFileWithHandle,
   pickSaveJsonHandle,
   readJsonFilesFromDirectory,
+  removeStoredFileHandle,
   saveJsonInDirectory,
   saveJsonToHandle,
+  saveStoredDirHandle,
+  saveStoredFileHandle,
 } from './utils/fileAccess';
 
 const STORAGE_KEY = 'netmatrix_environments_v1';
 const THEME_KEY = 'netmatrix_theme_v1';
+const FILE_NAMES_KEY = 'netmatrix_filenames_v1';
+
+function generateEnvId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `env-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 type Tab = 'matrix' | 'pools' | 'export';
+
+function loadInitialFileNames(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(FILE_NAMES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return { ...BUILT_IN_FILE_NAMES, ...parsed };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { ...BUILT_IN_FILE_NAMES };
+}
 
 function loadInitialTheme(): 'dark' | 'light' {
   try {
@@ -81,18 +110,39 @@ export default function App() {
   const [activeEnvId, setActiveEnvId] = useState<string>(() => loadInitialEnvironments()[0].id);
   const [activeTab, setActiveTab] = useState<Tab>('matrix');
   const [creatingEnv, setCreatingEnv] = useState(false);
+  const [editingEnv, setEditingEnv] = useState<{ name: string; description: string } | null>(null);
   const [confirmingDeleteEnv, setConfirmingDeleteEnv] = useState(false);
+  const [importConflictQueue, setImportConflictQueue] = useState<ImportConflict[]>([]);
   const [newEnvName, setNewEnvName] = useState('');
   const [newEnvDesc, setNewEnvDesc] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [theme, setTheme] = useState<'dark' | 'light'>(loadInitialTheme);
   const [dirHandle, setDirHandle] = useState<FileSystemDirectoryHandleLike | null>(null);
   const [fileHandles, setFileHandles] = useState<Record<string, FileSystemFileHandleLike>>({});
+  const [fileNames, setFileNames] = useState<Record<string, string>>(loadInitialFileNames);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dirInputRef = useRef<HTMLInputElement>(null);
 
   const activeEnv = environments.find((e) => e.id === activeEnvId) || environments[0];
   const activeHandle = fileHandles[activeEnv.id];
+  const activeFileName = activeHandle?.name || fileNames[activeEnv.id];
+
+  useEffect(() => {
+    void loadStoredHandles().then(({ dirHandle: savedDir, fileHandles: savedFiles }) => {
+      if (savedDir) setDirHandle(savedDir);
+      if (Object.keys(savedFiles).length > 0) {
+        setFileHandles((prev) => ({ ...savedFiles, ...prev }));
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FILE_NAMES_KEY, JSON.stringify(fileNames));
+    } catch {
+      // ignore
+    }
+  }, [fileNames]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -131,7 +181,8 @@ export default function App() {
 
   const handleSaveJson = async () => {
     const json = JSON.stringify(activeEnv, null, 2);
-    const safeName = `${activeEnv.name.toLowerCase().replace(/[^a-z0-9а-яё]+/gi, '-')}.json`;
+    const fallbackName = `${activeEnv.name.toLowerCase().replace(/[^a-z0-9а-яё]+/gi, '-')}.json`;
+    const targetName = activeFileName || fallbackName;
 
     // 1. Если файл уже привязан — пишем прямо в него на диск
     if (activeHandle) {
@@ -144,29 +195,33 @@ export default function App() {
 
     // 2. Если привязана папка net_environments — создаём/пишем файл прямо в неё
     if (dirHandle) {
-      const createdHandle = await saveJsonInDirectory(dirHandle, safeName, json);
+      const createdHandle = await saveJsonInDirectory(dirHandle, targetName, json);
       if (createdHandle) {
         setFileHandles((prev) => ({ ...prev, [activeEnv.id]: createdHandle }));
+        setFileNames((prev) => ({ ...prev, [activeEnv.id]: createdHandle.name }));
+        void saveStoredFileHandle(activeEnv.id, createdHandle);
         showToast(`Сохранено в ${dirHandle.name}/${createdHandle.name}`);
         return;
       }
     }
 
     // 3. Пробуем выбрать файл через File System Access API (Chrome/Edge)
-    const picked = await pickSaveJsonHandle(safeName);
+    const picked = await pickSaveJsonHandle(targetName);
     if (picked === null) return; // пользователь отменил
     if (picked !== 'unsupported') {
       const ok = await saveJsonToHandle(picked, json);
       if (ok) {
         setFileHandles((prev) => ({ ...prev, [activeEnv.id]: picked }));
+        setFileNames((prev) => ({ ...prev, [activeEnv.id]: picked.name }));
+        void saveStoredFileHandle(activeEnv.id, picked);
         showToast(`Сохранено в ${picked.name} (дальше «Сохранить» пишет прямо туда)`);
         return;
       }
     }
 
     // 4. Fallback — обычное скачивание JSON
-    downloadTextFile(safeName, json, 'application/json;charset=utf-8');
-    showToast(`Конфиг «${activeEnv.name}» скачан в JSON`);
+    downloadTextFile(targetName, json, 'application/json;charset=utf-8');
+    showToast(`Конфиг «${activeEnv.name}» сохранён как ${targetName}`);
   };
 
   useEffect(() => {
@@ -194,8 +249,9 @@ export default function App() {
       ) {
         return null;
       }
+      const rawId = typeof parsed.id === 'string' ? parsed.id.trim() : '';
       return {
-        id: parsed.id || file.name.replace(/\.json$/i, '') || `env-${Date.now()}`,
+        id: rawId || generateEnvId(),
         name: parsed.name || file.name.replace(/\.json$/i, ''),
         description: parsed.description || '',
         updatedAt: parsed.updatedAt || new Date().toISOString(),
@@ -207,14 +263,98 @@ export default function App() {
     }
   };
 
+  const processImportedBatch = (
+    items: { env: NetEnvironment; fileName: string; handle?: FileSystemFileHandleLike }[],
+    folderName?: string
+  ) => {
+    const workingEnvs = [...environments];
+    const toCreate: { env: NetEnvironment; fileName: string; handle?: FileSystemFileHandleLike }[] = [];
+    const conflicts: ImportConflict[] = [];
+
+    for (const item of items) {
+      const sameIdEnv = workingEnvs.find((e) => e.id === item.env.id);
+      if (sameIdEnv) {
+        conflicts.push({
+          kind: 'same-id',
+          imported: item.env,
+          existing: sameIdEnv,
+          fileName: item.fileName,
+          handle: item.handle,
+        });
+        continue;
+      }
+
+      const normalizedName = item.env.name.trim().toLowerCase();
+      const sameNameEnv = workingEnvs.find(
+        (e) => e.name.trim().toLowerCase() === normalizedName
+      );
+      if (sameNameEnv) {
+        conflicts.push({
+          kind: 'same-name',
+          imported: item.env,
+          existing: sameNameEnv,
+          fileName: item.fileName,
+          handle: item.handle,
+        });
+        continue;
+      }
+
+      toCreate.push(item);
+      workingEnvs.push(item.env);
+    }
+
+    if (toCreate.length > 0) {
+      setEnvironments((prev) => [...prev, ...toCreate.map((i) => i.env)]);
+      setFileNames((prev) => {
+        const next = { ...prev };
+        for (const item of toCreate) {
+          next[item.env.id] = item.handle?.name || item.fileName;
+        }
+        return next;
+      });
+      setFileHandles((prev) => {
+        const next = { ...prev };
+        for (const item of toCreate) {
+          if (item.handle) {
+            next[item.env.id] = item.handle;
+            void saveStoredFileHandle(item.env.id, item.handle);
+          }
+        }
+        return next;
+      });
+      setActiveEnvId(toCreate[0].env.id);
+
+      if (folderName) {
+        showToast(
+          conflicts.length > 0
+            ? `Папка «${folderName}»: добавлено новых — ${toCreate.length}, требуют решения — ${conflicts.length}`
+            : `Папка «${folderName}»: добавлено проектов — ${toCreate.length}`
+        );
+      } else if (toCreate.length === 1) {
+        const only = toCreate[0];
+        showToast(
+          only.handle
+            ? `Создано окружение «${only.env.name}» (${only.handle.name})`
+            : `Создано новое окружение «${only.env.name}»`
+        );
+      } else {
+        showToast(`Добавлено новых окружений: ${toCreate.length}`);
+      }
+    }
+
+    if (conflicts.length > 0) {
+      setImportConflictQueue((prev) => [...prev, ...conflicts]);
+    }
+  };
+
   const loadFromDirectoryHandle = async (handle: FileSystemDirectoryHandleLike) => {
     const entries = await readJsonFilesFromDirectory(handle);
-    const loaded: { env: NetEnvironment; handle: FileSystemFileHandleLike }[] = [];
+    const loaded: { env: NetEnvironment; fileName: string; handle: FileSystemFileHandleLike }[] = [];
 
     for (const entry of entries) {
       const env = await parseJsonFile(entry.file);
       if (env) {
-        loaded.push({ env, handle: entry.handle });
+        loaded.push({ env, fileName: entry.handle.name, handle: entry.handle });
       }
     }
 
@@ -223,27 +363,7 @@ export default function App() {
       return;
     }
 
-    setEnvironments((prev) => {
-      const map = new Map(prev.map((e) => [e.id, e]));
-      for (const item of loaded) {
-        map.set(item.env.id, item.env);
-      }
-      return Array.from(map.values());
-    });
-
-    setFileHandles((prev) => {
-      const next = { ...prev };
-      for (const item of loaded) {
-        next[item.env.id] = item.handle;
-      }
-      return next;
-    });
-
-    if (!loaded.some((item) => item.env.id === activeEnvId)) {
-      setActiveEnvId(loaded[0].env.id);
-    }
-
-    showToast(`Папка «${handle.name}»: загружено конфигов — ${loaded.length}`);
+    processImportedBatch(loaded, handle.name);
   };
 
   const handleOpenFolderClick = async () => {
@@ -251,6 +371,7 @@ export default function App() {
     if (picked === null) return;
     if (picked !== 'unsupported') {
       setDirHandle(picked);
+      void saveStoredDirHandle(picked);
       await loadFromDirectoryHandle(picked);
       return;
     }
@@ -259,23 +380,17 @@ export default function App() {
 
   const handleDirInputChange = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const loaded: NetEnvironment[] = [];
+    const loaded: { env: NetEnvironment; fileName: string }[] = [];
     for (const file of Array.from(files)) {
       if (!file.name.toLowerCase().endsWith('.json')) continue;
       const env = await parseJsonFile(file);
-      if (env) loaded.push(env);
+      if (env) loaded.push({ env, fileName: file.name });
     }
     if (loaded.length === 0) {
       showToast('В выбранной папке не найдено подходящих JSON-конфигов');
       return;
     }
-    setEnvironments((prev) => {
-      const map = new Map(prev.map((e) => [e.id, e]));
-      for (const env of loaded) map.set(env.id, env);
-      return Array.from(map.values());
-    });
-    setActiveEnvId(loaded[0].id);
-    showToast(`Загружено конфигов из папки: ${loaded.length}`);
+    processImportedBatch(loaded, 'выбранная папка');
   };
 
   const handleOpenJsonClick = async () => {
@@ -288,34 +403,99 @@ export default function App() {
     fileInputRef.current?.click();
   };
 
+  const applyImportedEnv = (
+    env: NetEnvironment,
+    mode: 'create' | 'replace',
+    fileName: string,
+    handle?: FileSystemFileHandleLike
+  ) => {
+    setEnvironments((prev) => {
+      if (mode === 'replace') {
+        return prev.map((e) => (e.id === env.id ? env : e));
+      }
+      return [...prev, env];
+    });
+    setActiveEnvId(env.id);
+    setFileNames((prev) => ({ ...prev, [env.id]: handle?.name || fileName }));
+    if (handle) {
+      setFileHandles((prev) => ({ ...prev, [env.id]: handle }));
+      void saveStoredFileHandle(env.id, handle);
+      showToast(
+        mode === 'replace'
+          ? `Обновлено окружение «${env.name}» (${handle.name})`
+          : `Создано окружение «${env.name}» (${handle.name})`
+      );
+    } else {
+      showToast(
+        mode === 'replace'
+          ? `Обновлено окружение «${env.name}»`
+          : `Создано новое окружение «${env.name}»`
+      );
+    }
+  };
+
   const importJsonFile = (file: File, handle?: FileSystemFileHandleLike) => {
     void parseJsonFile(file).then((imported) => {
       if (!imported) {
         alert('Неверный формат JSON: ожидаются поля name, pools[] и rules[].');
         return;
       }
-      setEnvironments((prev) => {
-        const exists = prev.some((e) => e.id === imported.id);
-        if (exists) {
-          return prev.map((e) => (e.id === imported.id ? imported : e));
-        }
-        return [...prev, imported];
-      });
-      setActiveEnvId(imported.id);
-      if (handle) {
-        setFileHandles((prev) => ({ ...prev, [imported.id]: handle }));
-        showToast(`Открыт ${handle.name} (кнопка «Сохранить» будет писать прямо в него)`);
-      } else {
-        showToast(`Импортировано окружение «${imported.name}»`);
-      }
+      processImportedBatch([
+        { env: imported, fileName: handle?.name || file.name, handle },
+      ]);
     });
+  };
+
+  const currentImportConflict = importConflictQueue[0] || null;
+
+  const shiftImportConflict = () => {
+    setImportConflictQueue((prev) => prev.slice(1));
+  };
+
+  const handleResolveImportReplace = () => {
+    if (!currentImportConflict || currentImportConflict.kind !== 'same-id') return;
+    applyImportedEnv(
+      currentImportConflict.imported,
+      'replace',
+      currentImportConflict.fileName,
+      currentImportConflict.handle
+    );
+    shiftImportConflict();
+  };
+
+  const handleResolveImportCreateNew = (chosenName: string) => {
+    if (!currentImportConflict) return;
+    const isSameId = currentImportConflict.kind === 'same-id';
+    const nextEnv: NetEnvironment = {
+      ...currentImportConflict.imported,
+      // При конфликте ID обязательно перегенерируем уникальный ID; при разном ID оставляем его
+      id: isSameId ? generateEnvId() : currentImportConflict.imported.id,
+      name: chosenName.trim() || currentImportConflict.imported.name,
+      updatedAt: new Date().toISOString(),
+    };
+
+    // Если это переименованный файл (имя отличается от привязанного к существующему окружению),
+    // можно привязать handle к новому окружению; если это тот же файл — не перехватываем handle.
+    const existingHandleName =
+      isSameId ? fileHandles[currentImportConflict.existing.id]?.name : undefined;
+    const shouldBindHandle =
+      Boolean(currentImportConflict.handle) &&
+      (!isSameId || existingHandleName !== currentImportConflict.handle?.name);
+
+    applyImportedEnv(
+      nextEnv,
+      'create',
+      currentImportConflict.fileName,
+      shouldBindHandle ? currentImportConflict.handle : undefined
+    );
+    shiftImportConflict();
   };
 
   const handleCreateEnv = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newEnvName.trim()) return;
     const created: NetEnvironment = {
-      id: `env-${Date.now()}`,
+      id: generateEnvId(),
       name: newEnvName.trim(),
       description: newEnvDesc.trim() || undefined,
       updatedAt: new Date().toISOString(),
@@ -331,6 +511,20 @@ export default function App() {
     showToast(`Создано окружение «${created.name}»`);
   };
 
+  const handleSaveEditEnv = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEnv || !editingEnv.name.trim()) return;
+    const trimmedName = editingEnv.name.trim();
+    const trimmedDesc = editingEnv.description.trim();
+    updateActiveEnv((env) => ({
+      ...env,
+      name: trimmedName,
+      description: trimmedDesc || undefined,
+    }));
+    setEditingEnv(null);
+    showToast(`Окружение переименовано в «${trimmedName}»`);
+  };
+
   const handleDeleteEnvClick = () => {
     if (environments.length <= 1) {
       alert('Нельзя удалить последнее окружение.');
@@ -344,10 +538,22 @@ export default function App() {
       setConfirmingDeleteEnv(false);
       return;
     }
+    const deletedId = activeEnv.id;
     const deletedName = activeEnv.name;
-    const remaining = environments.filter((e) => e.id !== activeEnv.id);
+    const remaining = environments.filter((e) => e.id !== deletedId);
     setEnvironments(remaining);
     setActiveEnvId(remaining[0].id);
+    setFileHandles((prev) => {
+      const next = { ...prev };
+      delete next[deletedId];
+      return next;
+    });
+    setFileNames((prev) => {
+      const next = { ...prev };
+      delete next[deletedId];
+      return next;
+    });
+    void removeStoredFileHandle(deletedId);
     setConfirmingDeleteEnv(false);
     showToast(`Удалено окружение «${deletedName}»`);
   };
@@ -369,7 +575,7 @@ export default function App() {
       onDrop={(e) => {
         e.preventDefault();
         const file = e.dataTransfer.files?.[0];
-        if (file && file.name.endsWith('.json')) {
+        if (file && file.name.toLowerCase().endsWith('.json')) {
           importJsonFile(file);
         }
       }}
@@ -405,6 +611,19 @@ export default function App() {
                 </option>
               ))}
             </select>
+
+            <button
+              onClick={() =>
+                setEditingEnv({
+                  name: activeEnv.name,
+                  description: activeEnv.description || '',
+                })
+              }
+              title="Переименовать / редактировать текущее окружение"
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/80 cursor-pointer"
+            >
+              <Pencil className="w-4 h-4" />
+            </button>
 
             <button
               onClick={() => setCreatingEnv(true)}
@@ -611,6 +830,14 @@ export default function App() {
                   placeholder="Например: Kubernetes Prod или 1C Контур"
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
                 />
+                {newEnvName.trim() &&
+                  environments.some(
+                    (env) => env.name.trim().toLowerCase() === newEnvName.trim().toLowerCase()
+                  ) && (
+                    <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                      Внимание: окружение с таким названием уже существует.
+                    </p>
+                  )}
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -643,6 +870,103 @@ export default function App() {
             </div>
           </form>
         </div>
+      )}
+
+      {/* Edit / Rename Environment Modal */}
+      {editingEnv && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+          onClick={() => setEditingEnv(null)}
+        >
+          <form
+            onSubmit={handleSaveEditEnv}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Редактировать окружение
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingEnv(null)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Название сервиса / площадки *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={editingEnv.name}
+                  onChange={(e) => setEditingEnv({ ...editingEnv, name: e.target.value })}
+                  placeholder="Например: Kubernetes Prod"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                />
+                {editingEnv.name.trim() &&
+                  environments.some(
+                    (env) =>
+                      env.id !== activeEnv.id &&
+                      env.name.trim().toLowerCase() === editingEnv.name.trim().toLowerCase()
+                  ) && (
+                    <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                      Внимание: другое окружение с таким названием уже существует.
+                    </p>
+                  )}
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Описание (опционально)
+                </label>
+                <input
+                  type="text"
+                  value={editingEnv.description}
+                  onChange={(e) => setEditingEnv({ ...editingEnv, description: e.target.value })}
+                  placeholder="Краткое описание окружения"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/70 rounded-md px-2.5 py-1.5 break-all">
+                ID конфигурации: {activeEnv.id}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingEnv(null)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                Сохранить
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Import Conflict Modal */}
+      {currentImportConflict && (
+        <ImportConflictModal
+          key={`${currentImportConflict.imported.id}-${currentImportConflict.fileName}-${importConflictQueue.length}`}
+          conflict={currentImportConflict}
+          existingNames={environments.map((e) => e.name)}
+          remainingCount={importConflictQueue.length}
+          onReplace={handleResolveImportReplace}
+          onCreateNew={handleResolveImportCreateNew}
+          onCancel={shiftImportConflict}
+        />
       )}
 
       {/* Confirm Delete Environment Modal */}
