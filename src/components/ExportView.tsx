@@ -190,6 +190,7 @@ export function ExportView({ env, onExportJson }: ExportViewProps) {
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-300">
+                    <th className="py-2 px-2 font-semibold text-center w-8">#</th>
                     <th className="py-2 px-2 font-semibold">Группа</th>
                     <th className="py-2 px-2 font-semibold">Откуда (VLAN / Адрес)</th>
                     <th className="py-2 px-2 font-semibold">Куда (VLAN / Адрес)</th>
@@ -200,11 +201,14 @@ export function ExportView({ env, onExportJson }: ExportViewProps) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {activeEnv.rules.map((rule) => {
+                  {activeEnv.rules.map((rule, idx) => {
                     const src = resolveEndpoint(rule.source, env.pools);
                     const dst = resolveEndpoint(rule.destination, env.pools);
                     return (
                       <tr key={rule.id}>
+                        <td className="py-2 px-2 text-center font-mono text-slate-400 dark:text-slate-500">
+                          {idx + 1}
+                        </td>
                         <td className="py-2 px-2 text-slate-600 dark:text-slate-400">{rule.group || '—'}</td>
                         <td className="py-2 px-2">
                           <div className="font-medium text-slate-900 dark:text-slate-100">{src.title}</div>

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, Pencil, Server, Monitor, Globe, Check, X, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, Pencil, Copy, Server, Monitor, Globe, Check, X, RefreshCw } from 'lucide-react';
 import { DevicePool, HostItem, PoolKind } from '../types';
 import { ConfirmModal } from './ConfirmModal';
+import { GroupSelect } from './GroupSelect';
 
 function isValidOctet(n: number): boolean {
   return Number.isInteger(n) && n >= 0 && n <= 255;
@@ -39,7 +40,9 @@ function applyDomainToHostname(hostname: string | undefined, domain: string): st
 
 interface PoolsViewProps {
   pools: DevicePool[];
+  groups: string[];
   onChange: (pools: DevicePool[]) => void;
+  onAddGroup: (groupName: string) => void;
 }
 
 const KIND_META: Record<PoolKind, { label: string; badge: string; icon: React.ReactNode }> = {
@@ -60,9 +63,10 @@ const KIND_META: Record<PoolKind, { label: string; badge: string; icon: React.Re
   },
 };
 
-export function PoolsView({ pools, onChange }: PoolsViewProps) {
+export function PoolsView({ pools, groups, onChange, onAddGroup }: PoolsViewProps) {
   const [editingPool, setEditingPool] = useState<DevicePool | null>(null);
   const [isNewPool, setIsNewPool] = useState(false);
+  const [duplicateAfterPoolId, setDuplicateAfterPoolId] = useState<string | null>(null);
   const [hostDrafts, setHostDrafts] = useState<Record<string, { ip: string; hostname: string; note: string }>>({});
   const [editingHost, setEditingHost] = useState<{
     poolId: string;
@@ -81,15 +85,33 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
 
   const openNewPool = () => {
     setIsNewPool(true);
+    setDuplicateAfterPoolId(null);
     setEditingPool({
       id: `pool-${Date.now()}`,
       name: '',
       vlan: '',
       subnet: '',
       domain: '',
+      group: '',
       kind: 'internal',
       description: '',
       hosts: [],
+    });
+  };
+
+  const duplicatePool = (pool: DevicePool) => {
+    const now = Date.now();
+    const clonedHosts: HostItem[] = pool.hosts.map((h, idx) => ({
+      ...h,
+      id: `h-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    }));
+    setIsNewPool(true);
+    setDuplicateAfterPoolId(pool.id);
+    setEditingPool({
+      ...pool,
+      id: `pool-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      name: `${pool.name} (копия)`,
+      hosts: clonedHosts,
     });
   };
 
@@ -99,14 +121,27 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
     const normalized: DevicePool = {
       ...editingPool,
       domain: normalizeDomain(editingPool.domain) || undefined,
+      group: editingPool.group?.trim() || undefined,
     };
     if (isNewPool) {
-      onChange([...pools, normalized]);
+      if (duplicateAfterPoolId) {
+        const idx = pools.findIndex((p) => p.id === duplicateAfterPoolId);
+        if (idx !== -1) {
+          const next = [...pools];
+          next.splice(idx + 1, 0, normalized);
+          onChange(next);
+        } else {
+          onChange([...pools, normalized]);
+        }
+      } else {
+        onChange([...pools, normalized]);
+      }
     } else {
       onChange(pools.map((p) => (p.id === normalized.id ? normalized : p)));
     }
     setEditingPool(null);
     setIsNewPool(false);
+    setDuplicateAfterPoolId(null);
   };
 
   const confirmDelete = () => {
@@ -292,6 +327,11 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
                           {meta.icon}
                           {meta.label}
                         </span>
+                        {pool.group && (
+                          <span className="inline-flex items-center rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                            {pool.group}
+                          </span>
+                        )}
                       </div>
                       {pool.description && (
                         <p className="text-xs text-slate-500 dark:text-slate-400">{pool.description}</p>
@@ -301,12 +341,20 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
                       <button
                         onClick={() => {
                           setIsNewPool(false);
+                          setDuplicateAfterPoolId(null);
                           setEditingPool({ ...pool });
                         }}
                         title="Редактировать пул"
                         className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                       >
                         <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => duplicatePool(pool)}
+                        title="Скопировать пул вместе с хостами"
+                        className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                      >
+                        <Copy className="w-4 h-4" />
                       </button>
                       <button
                         onClick={() => setPendingDelete({ type: 'pool', pool })}
@@ -619,16 +667,29 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                {isNewPool ? 'Новый пул устройств' : 'Редактировать пул'}
+                {duplicateAfterPoolId
+                  ? 'Копирование пула устройств'
+                  : isNewPool
+                  ? 'Новый пул устройств'
+                  : 'Редактировать пул'}
               </h3>
               <button
                 type="button"
-                onClick={() => setEditingPool(null)}
+                onClick={() => {
+                  setEditingPool(null);
+                  setDuplicateAfterPoolId(null);
+                }}
                 className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {duplicateAfterPoolId && editingPool.hosts.length > 0 && (
+              <div className="rounded-lg border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/40 px-3 py-2 text-xs text-indigo-800 dark:text-indigo-200">
+                Будут скопированы хосты: <span className="font-semibold">{editingPool.hosts.length}</span> шт. После создания можно сразу нажать «Обновить по подсети» или «Обновить домен».
+              </div>
+            )}
 
             <div className="space-y-3">
               <div>
@@ -670,18 +731,35 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Домен пула (опционально)
-                </label>
-                <input
-                  type="text"
-                  value={editingPool.domain || ''}
-                  onChange={(e) => setEditingPool({ ...editingPool, domain: e.target.value })}
-                  placeholder="Например: corp.local"
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Домен пула (опционально)
+                  </label>
+                  <input
+                    type="text"
+                    value={editingPool.domain || ''}
+                    onChange={(e) => setEditingPool({ ...editingPool, domain: e.target.value })}
+                    placeholder="Например: corp.local"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Группа пула (опционально)
+                  </label>
+                  <GroupSelect
+                    value={editingPool.group || ''}
+                    groups={groups}
+                    onChange={(group) => setEditingPool({ ...editingPool, group })}
+                    onAddGroup={onAddGroup}
+                    placeholder="Например: XenServer / Citrix / AD"
+                  />
+                </div>
               </div>
+              <p className="text-[11px] text-slate-400 dark:text-slate-500 -mt-1">
+                Если указать группу пула, она будет автоматически подставляться при выборе этого пула в правилах.
+              </p>
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Тип пула</label>
@@ -715,7 +793,10 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setEditingPool(null)}
+                onClick={() => {
+                  setEditingPool(null);
+                  setDuplicateAfterPoolId(null);
+                }}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
               >
                 Отмена

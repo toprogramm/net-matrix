@@ -76,17 +76,17 @@ export function generateMarkdownReport(env: NetEnvironment): string {
   }
 
   lines.push('', '## 2. Матрица сетевых доступов', '');
-  lines.push('| Группа | Откуда (Пул / VLAN / Адрес) | Куда (Пул / VLAN / Адрес) | Протокол | Порты | Назначение | Исполнено | Проверено |');
-  lines.push('| --- | --- | --- | --- | --- | --- | :---: | :---: |');
-  for (const rule of env.rules) {
+  lines.push('| # | Группа | Откуда (Пул / VLAN / Адрес) | Куда (Пул / VLAN / Адрес) | Протокол | Порты | Назначение | Исполнено | Проверено |');
+  lines.push('| :---: | --- | --- | --- | --- | --- | --- | :---: | :---: |');
+  env.rules.forEach((rule, idx) => {
     const src = resolveEndpoint(rule.source, env.pools);
     const dst = resolveEndpoint(rule.destination, env.pools);
     const srcText = `${src.title}${src.vlan !== '—' ? ` [${src.vlan}]` : ''} (${src.address})`;
     const dstText = `${dst.title}${dst.vlan !== '—' ? ` [${dst.vlan}]` : ''} (${dst.address})`;
     lines.push(
-      `| ${escapeMd(rule.group || '—')} | ${escapeMd(srcText)} | ${escapeMd(dstText)} | ${rule.protocol} | ${escapeMd(rule.ports)} | ${escapeMd(rule.purpose)} | ${rule.ignored ? '⏭️ Игнор' : rule.done ? '✅' : '⬜'} | ${rule.ignored ? '—' : rule.verified ? '✅' : '⬜'} |`
+      `| ${idx + 1} | ${escapeMd(rule.group || '—')} | ${escapeMd(srcText)} | ${escapeMd(dstText)} | ${rule.protocol} | ${escapeMd(rule.ports)} | ${escapeMd(rule.purpose)} | ${rule.ignored ? '⏭️ Игнор' : rule.done ? '✅' : '⬜'} | ${rule.ignored ? '—' : rule.verified ? '✅' : '⬜'} |`
     );
-  }
+  });
 
   return lines.join('\n');
 }
@@ -104,6 +104,7 @@ function escapeCsv(value: string): string {
 
 export function generateCsvReport(env: NetEnvironment): string {
   const headers = [
+    '№',
     'Группа',
     'Источник (Пул)',
     'Источник VLAN',
@@ -119,10 +120,11 @@ export function generateCsvReport(env: NetEnvironment): string {
     'Комментарий',
   ];
 
-  const rows = env.rules.map((rule: ConnectivityRule) => {
+  const rows = env.rules.map((rule: ConnectivityRule, idx: number) => {
     const src = resolveEndpoint(rule.source, env.pools);
     const dst = resolveEndpoint(rule.destination, env.pools);
     return [
+      String(idx + 1),
       rule.group || '',
       src.title,
       src.vlan,

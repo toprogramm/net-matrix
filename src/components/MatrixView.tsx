@@ -17,18 +17,21 @@ import { ConnectivityRule, DevicePool, EndpointRef, Protocol } from '../types';
 import { getEffectiveScope, resolveEndpoint } from '../utils/export';
 import { CheckModal } from './CheckModal';
 import { ConfirmModal } from './ConfirmModal';
+import { GroupSelect } from './GroupSelect';
 
 interface MatrixViewProps {
   pools: DevicePool[];
   rules: ConnectivityRule[];
+  groups: string[];
   onChange: (rules: ConnectivityRule[]) => void;
+  onAddGroup: (groupName: string) => void;
 }
 
 type StatusFilter = 'all' | 'active' | 'todo' | 'unverified' | 'ready' | 'ignored';
 
 const PROTOCOLS: Protocol[] = ['TCP', 'UDP', 'TCP+UDP', 'ICMP', 'ANY'];
 
-export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
+export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: MatrixViewProps) {
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState('all');
   const [poolFilter, setPoolFilter] = useState('all');
@@ -36,16 +39,9 @@ export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
 
   const [editingRule, setEditingRule] = useState<ConnectivityRule | null>(null);
   const [isNewRule, setIsNewRule] = useState(false);
+  const [groupTouchedManually, setGroupTouchedManually] = useState(false);
   const [checkingRule, setCheckingRule] = useState<ConnectivityRule | null>(null);
   const [deletingRule, setDeletingRule] = useState<ConnectivityRule | null>(null);
-
-  const groups = useMemo(() => {
-    const set = new Set<string>();
-    rules.forEach((r) => {
-      if (r.group) set.add(r.group);
-    });
-    return Array.from(set);
-  }, [rules]);
 
   const filteredRules = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -107,17 +103,44 @@ export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
 
   const openNewRule = () => {
     setIsNewRule(true);
+    setGroupTouchedManually(false);
+    const defaultSrcPool = pools[0];
+    const defaultDstPool = pools[1] || pools[0];
+    const autoGroup = defaultSrcPool?.group || defaultDstPool?.group || '';
     setEditingRule({
       id: `r-${Date.now()}`,
-      group: groups[0] || 'Основное',
-      source: { poolId: pools[0]?.id },
-      destination: { poolId: pools[1]?.id || pools[0]?.id },
+      group: autoGroup,
+      source: { poolId: defaultSrcPool?.id },
+      destination: { poolId: defaultDstPool?.id },
       protocol: 'TCP',
       ports: '443',
       purpose: '',
       done: false,
       verified: false,
       comment: '',
+    });
+  };
+
+  const updateEndpointInRule = (
+    side: 'source' | 'destination',
+    nextEndpoint: EndpointRef
+  ) => {
+    if (!editingRule) return;
+    const prevPoolId = editingRule[side].poolId;
+    const nextPoolId = nextEndpoint.poolId;
+    let nextGroup = editingRule.group;
+
+    if (nextPoolId && nextPoolId !== prevPoolId && (!groupTouchedManually || !editingRule.group.trim())) {
+      const pickedPool = pools.find((p) => p.id === nextPoolId);
+      if (pickedPool?.group) {
+        nextGroup = pickedPool.group;
+      }
+    }
+
+    setEditingRule({
+      ...editingRule,
+      [side]: nextEndpoint,
+      group: nextGroup,
     });
   };
 
@@ -208,6 +231,12 @@ export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
           <option value="ignored">Игнор (не требуется)</option>
         </select>
 
+        <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap px-1">
+          {filteredRules.length === rules.length
+            ? `Всего: ${rules.length}`
+            : `Показано: ${filteredRules.length} из ${rules.length}`}
+        </span>
+
         <button
           onClick={openNewRule}
           className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-sm font-medium text-white shadow-xs hover:bg-indigo-500 cursor-pointer"
@@ -222,6 +251,7 @@ export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <th className="py-2.5 px-2.5 text-center w-10">#</th>
               <th className="py-2.5 px-3">Источник (Откуда)</th>
               <th className="py-2.5 px-1 w-6"></th>
               <th className="py-2.5 px-3">Назначение (Куда)</th>
@@ -236,12 +266,13 @@ export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
             {filteredRules.length === 0 ? (
               <tr>
-                <td colSpan={9} className="py-10 text-center text-slate-400 dark:text-slate-500">
+                <td colSpan={10} className="py-10 text-center text-slate-400 dark:text-slate-500">
                   Правил по текущему фильтру не найдено.
                 </td>
               </tr>
             ) : (
-              filteredRules.map((rule) => {
+              filteredRules.map((rule, idx) => {
+                const fullIndex = rules.indexOf(rule) + 1;
                 const src = resolveEndpoint(rule.source, pools);
                 const dst = resolveEndpoint(rule.destination, pools);
                 const rowBg = rule.ignored
@@ -254,6 +285,16 @@ export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
 
                 return (
                   <tr key={rule.id} className={`transition-colors ${rowBg}`}>
+                    <td
+                      className="py-2.5 px-2.5 align-top text-center font-mono text-xs text-slate-400 dark:text-slate-500 select-none"
+                      title={
+                        filteredRules.length !== rules.length
+                          ? `Позиция в общем списке: #${fullIndex} из ${rules.length}`
+                          : `Правило #${idx + 1}`
+                      }
+                    >
+                      {idx + 1}
+                    </td>
                     <td className="py-2.5 px-3 align-top">
                       <div
                         className={`font-medium leading-snug ${
@@ -438,6 +479,7 @@ export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
                         <button
                           onClick={() => {
                             setIsNewRule(false);
+                            setGroupTouchedManually(Boolean(rule.group?.trim()));
                             setEditingRule({
                               ...rule,
                               source: { ...rule.source },
@@ -512,13 +554,13 @@ export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
                 label="Откуда (Источник)"
                 value={editingRule.source}
                 pools={pools}
-                onChange={(source) => setEditingRule({ ...editingRule, source })}
+                onChange={(source) => updateEndpointInRule('source', source)}
               />
               <EndpointEditor
                 label="Куда (Назначение)"
                 value={editingRule.destination}
                 pools={pools}
-                onChange={(destination) => setEditingRule({ ...editingRule, destination })}
+                onChange={(destination) => updateEndpointInRule('destination', destination)}
               />
             </div>
 
@@ -551,19 +593,16 @@ export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
               </div>
               <div className="col-span-12 sm:col-span-4">
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Группа</label>
-                <input
-                  type="text"
-                  list="rule-groups-list"
+                <GroupSelect
                   value={editingRule.group}
-                  onChange={(e) => setEditingRule({ ...editingRule, group: e.target.value })}
+                  groups={groups}
+                  onChange={(group) => {
+                    setGroupTouchedManually(Boolean(group.trim()));
+                    setEditingRule({ ...editingRule, group });
+                  }}
+                  onAddGroup={onAddGroup}
                   placeholder="XenServer / Citrix / AD"
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
                 />
-                <datalist id="rule-groups-list">
-                  {groups.map((g) => (
-                    <option key={g} value={g} />
-                  ))}
-                </datalist>
               </div>
             </div>
 

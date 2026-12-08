@@ -14,6 +14,7 @@ export interface DevicePool {
   vlan: string;
   subnet: string;
   domain?: string;
+  group?: string;
   kind: PoolKind;
   description?: string;
   hosts: HostItem[];
@@ -47,6 +48,7 @@ export interface NetEnvironment {
   name: string;
   description?: string;
   updatedAt: string;
+  groups?: string[];
   pools: DevicePool[];
   rules: ConnectivityRule[];
 }

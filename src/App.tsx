@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Network,
   Upload,
@@ -11,6 +11,7 @@ import {
   Table2,
   Layers,
   FileOutput,
+  FileJson,
   Check,
   X,
   Sun,
@@ -42,6 +43,7 @@ import {
 const STORAGE_KEY = 'netmatrix_environments_v1';
 const THEME_KEY = 'netmatrix_theme_v1';
 const FILE_NAMES_KEY = 'netmatrix_filenames_v1';
+const FILE_FOLDERS_KEY = 'netmatrix_filefolders_v1';
 
 function generateEnvId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -65,6 +67,24 @@ function loadInitialFileNames(): Record<string, string> {
     // ignore
   }
   return { ...BUILT_IN_FILE_NAMES };
+}
+
+function loadInitialFileFolders(): Record<string, string> {
+  const builtInFolders = Object.fromEntries(
+    Object.keys(BUILT_IN_FILE_NAMES).map((id) => [id, 'net_environments'])
+  );
+  try {
+    const raw = localStorage.getItem(FILE_FOLDERS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return { ...builtInFolders, ...parsed };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return builtInFolders;
 }
 
 function loadInitialTheme(): 'dark' | 'light' {
@@ -120,12 +140,19 @@ export default function App() {
   const [dirHandle, setDirHandle] = useState<FileSystemDirectoryHandleLike | null>(null);
   const [fileHandles, setFileHandles] = useState<Record<string, FileSystemFileHandleLike>>({});
   const [fileNames, setFileNames] = useState<Record<string, string>>(loadInitialFileNames);
+  const [fileFolders, setFileFolders] = useState<Record<string, string>>(loadInitialFileFolders);
+  const [lastSavedMap, setLastSavedMap] = useState<Record<string, { target: string; at: string }>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dirInputRef = useRef<HTMLInputElement>(null);
 
   const activeEnv = environments.find((e) => e.id === activeEnvId) || environments[0];
   const activeHandle = fileHandles[activeEnv.id];
   const activeFileName = activeHandle?.name || fileNames[activeEnv.id];
+  const fallbackFileName = `${activeEnv.name.toLowerCase().replace(/[^a-z0-9а-яё]+/gi, '-')}.json`;
+  const effectiveTargetFile = activeFileName || fallbackFileName;
+  const effectiveFolderName =
+    fileFolders[activeEnv.id] || (!activeHandle && dirHandle ? dirHandle.name : undefined);
+  const lastSavedInfo = lastSavedMap[activeEnv.id];
 
   useEffect(() => {
     void loadStoredHandles().then(({ dirHandle: savedDir, fileHandles: savedFiles }) => {
@@ -143,6 +170,14 @@ export default function App() {
       // ignore
     }
   }, [fileNames]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FILE_FOLDERS_KEY, JSON.stringify(fileFolders));
+    } catch {
+      // ignore
+    }
+  }, [fileFolders]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -179,16 +214,28 @@ export default function App() {
     );
   };
 
+  const markSaved = (envId: string, target: string) => {
+    const at = new Date().toLocaleTimeString('ru-RU', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    setLastSavedMap((prev) => ({ ...prev, [envId]: { target, at } }));
+  };
+
   const handleSaveJson = async () => {
     const json = JSON.stringify(activeEnv, null, 2);
-    const fallbackName = `${activeEnv.name.toLowerCase().replace(/[^a-z0-9а-яё]+/gi, '-')}.json`;
-    const targetName = activeFileName || fallbackName;
+    const targetName = effectiveTargetFile;
 
     // 1. Если файл уже привязан — пишем прямо в него на диск
     if (activeHandle) {
       const ok = await saveJsonToHandle(activeHandle, json);
       if (ok) {
-        showToast(`Сохранено в ${activeHandle.name}`);
+        const displayTarget = fileFolders[activeEnv.id]
+          ? `${fileFolders[activeEnv.id]}/${activeHandle.name}`
+          : activeHandle.name;
+        markSaved(activeEnv.id, displayTarget);
+        showToast(`Сохранено в ${displayTarget}`);
         return;
       }
     }
@@ -199,8 +246,11 @@ export default function App() {
       if (createdHandle) {
         setFileHandles((prev) => ({ ...prev, [activeEnv.id]: createdHandle }));
         setFileNames((prev) => ({ ...prev, [activeEnv.id]: createdHandle.name }));
+        setFileFolders((prev) => ({ ...prev, [activeEnv.id]: dirHandle.name }));
         void saveStoredFileHandle(activeEnv.id, createdHandle);
-        showToast(`Сохранено в ${dirHandle.name}/${createdHandle.name}`);
+        const displayTarget = `${dirHandle.name}/${createdHandle.name}`;
+        markSaved(activeEnv.id, displayTarget);
+        showToast(`Сохранено в ${displayTarget}`);
         return;
       }
     }
@@ -214,6 +264,7 @@ export default function App() {
         setFileHandles((prev) => ({ ...prev, [activeEnv.id]: picked }));
         setFileNames((prev) => ({ ...prev, [activeEnv.id]: picked.name }));
         void saveStoredFileHandle(activeEnv.id, picked);
+        markSaved(activeEnv.id, picked.name);
         showToast(`Сохранено в ${picked.name} (дальше «Сохранить» пишет прямо туда)`);
         return;
       }
@@ -221,6 +272,7 @@ export default function App() {
 
     // 4. Fallback — обычное скачивание JSON
     downloadTextFile(targetName, json, 'application/json;charset=utf-8');
+    markSaved(activeEnv.id, targetName);
     showToast(`Конфиг «${activeEnv.name}» сохранён как ${targetName}`);
   };
 
@@ -255,6 +307,9 @@ export default function App() {
         name: parsed.name || file.name.replace(/\.json$/i, ''),
         description: parsed.description || '',
         updatedAt: parsed.updatedAt || new Date().toISOString(),
+        groups: Array.isArray(parsed.groups)
+          ? parsed.groups.filter((g: unknown): g is string => typeof g === 'string' && Boolean(g.trim()))
+          : undefined,
         pools: parsed.pools,
         rules: parsed.rules,
       };
@@ -264,11 +319,21 @@ export default function App() {
   };
 
   const processImportedBatch = (
-    items: { env: NetEnvironment; fileName: string; handle?: FileSystemFileHandleLike }[],
+    items: {
+      env: NetEnvironment;
+      fileName: string;
+      folderName?: string;
+      handle?: FileSystemFileHandleLike;
+    }[],
     folderName?: string
   ) => {
     const workingEnvs = [...environments];
-    const toCreate: { env: NetEnvironment; fileName: string; handle?: FileSystemFileHandleLike }[] = [];
+    const toCreate: {
+      env: NetEnvironment;
+      fileName: string;
+      folderName?: string;
+      handle?: FileSystemFileHandleLike;
+    }[] = [];
     const conflicts: ImportConflict[] = [];
 
     for (const item of items) {
@@ -312,6 +377,16 @@ export default function App() {
         }
         return next;
       });
+      setFileFolders((prev) => {
+        const next = { ...prev };
+        for (const item of toCreate) {
+          const itemFolder = item.folderName || folderName;
+          if (itemFolder) {
+            next[item.env.id] = itemFolder;
+          }
+        }
+        return next;
+      });
       setFileHandles((prev) => {
         const next = { ...prev };
         for (const item of toCreate) {
@@ -349,12 +424,22 @@ export default function App() {
 
   const loadFromDirectoryHandle = async (handle: FileSystemDirectoryHandleLike) => {
     const entries = await readJsonFilesFromDirectory(handle);
-    const loaded: { env: NetEnvironment; fileName: string; handle: FileSystemFileHandleLike }[] = [];
+    const loaded: {
+      env: NetEnvironment;
+      fileName: string;
+      folderName?: string;
+      handle: FileSystemFileHandleLike;
+    }[] = [];
 
     for (const entry of entries) {
       const env = await parseJsonFile(entry.file);
       if (env) {
-        loaded.push({ env, fileName: entry.handle.name, handle: entry.handle });
+        loaded.push({
+          env,
+          fileName: entry.handle.name,
+          folderName: handle.name,
+          handle: entry.handle,
+        });
       }
     }
 
@@ -380,17 +465,23 @@ export default function App() {
 
   const handleDirInputChange = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const loaded: { env: NetEnvironment; fileName: string }[] = [];
+    const loaded: { env: NetEnvironment; fileName: string; folderName?: string }[] = [];
+    let detectedFolder: string | undefined;
     for (const file of Array.from(files)) {
       if (!file.name.toLowerCase().endsWith('.json')) continue;
       const env = await parseJsonFile(file);
-      if (env) loaded.push({ env, fileName: file.name });
+      if (env) {
+        const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+        const folder = rel.includes('/') ? rel.split('/')[0] : undefined;
+        if (folder && !detectedFolder) detectedFolder = folder;
+        loaded.push({ env, fileName: file.name, folderName: folder });
+      }
     }
     if (loaded.length === 0) {
       showToast('В выбранной папке не найдено подходящих JSON-конфигов');
       return;
     }
-    processImportedBatch(loaded, 'выбранная папка');
+    processImportedBatch(loaded, detectedFolder || 'выбранная папка');
   };
 
   const handleOpenJsonClick = async () => {
@@ -553,9 +644,41 @@ export default function App() {
       delete next[deletedId];
       return next;
     });
+    setFileFolders((prev) => {
+      const next = { ...prev };
+      delete next[deletedId];
+      return next;
+    });
     void removeStoredFileHandle(deletedId);
     setConfirmingDeleteEnv(false);
     showToast(`Удалено окружение «${deletedName}»`);
+  };
+
+  // Все группы текущего окружения (явно добавленные + из пулов + из правил)
+  const allGroups = useMemo(() => {
+    const set = new Set<string>();
+    (activeEnv.groups || []).forEach((g) => {
+      if (g.trim()) set.add(g.trim());
+    });
+    activeEnv.pools.forEach((p) => {
+      if (p.group?.trim()) set.add(p.group.trim());
+    });
+    activeEnv.rules.forEach((r) => {
+      if (r.group?.trim()) set.add(r.group.trim());
+    });
+    return Array.from(set);
+  }, [activeEnv.groups, activeEnv.pools, activeEnv.rules]);
+
+  const handleAddGroup = (groupName: string) => {
+    const clean = groupName.trim();
+    if (!clean) return;
+    updateActiveEnv((env) => {
+      const existing = env.groups || [];
+      if (existing.some((g) => g.trim().toLowerCase() === clean.toLowerCase())) {
+        return env;
+      }
+      return { ...env, groups: [...existing, clean] };
+    });
   };
 
   // Stats (игнорируемые правила не участвуют в прогрессе)
@@ -781,18 +904,67 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 space-y-4">
+        {/* Save Target / File Location Bar */}
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 px-3.5 py-2 text-xs shadow-xs">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <FileJson className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="text-slate-500 dark:text-slate-400">Сохранение JSON:</span>
+            {effectiveFolderName ? (
+              <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 dark:bg-amber-950/60 border border-amber-200/80 dark:border-amber-800/60 px-2 py-0.5 font-mono text-amber-800 dark:text-amber-300">
+                <FolderOpen className="w-3 h-3" />
+                {effectiveFolderName}
+              </span>
+            ) : (
+              <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-slate-500 dark:text-slate-400">
+                папка не выбрана
+              </span>
+            )}
+            <span className="text-slate-400 dark:text-slate-600">/</span>
+            <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 break-all">
+              {effectiveTargetFile}
+            </span>
+            <span
+              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                activeHandle || dirHandle
+                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {activeHandle
+                ? 'прямая перезапись'
+                : dirHandle
+                ? 'запись в папку'
+                : 'выбор файла / скачивание'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+            {lastSavedInfo ? (
+              <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                Сохранено в {lastSavedInfo.target} ({lastSavedInfo.at})
+              </span>
+            ) : (
+              <span>Правки в браузере сохраняются в localStorage</span>
+            )}
+          </div>
+        </div>
+
         {activeTab === 'matrix' && (
           <MatrixView
             pools={activeEnv.pools}
             rules={activeEnv.rules}
+            groups={allGroups}
             onChange={(rules) => updateActiveEnv((env) => ({ ...env, rules }))}
+            onAddGroup={handleAddGroup}
           />
         )}
         {activeTab === 'pools' && (
           <PoolsView
             pools={activeEnv.pools}
+            groups={allGroups}
             onChange={(pools) => updateActiveEnv((env) => ({ ...env, pools }))}
+            onAddGroup={handleAddGroup}
           />
         )}
         {activeTab === 'export' && (
