@@ -20,6 +20,7 @@ import { BUILT_IN_ENVIRONMENTS } from './data/citrixPreset';
 import { MatrixView } from './components/MatrixView';
 import { PoolsView } from './components/PoolsView';
 import { ExportView } from './components/ExportView';
+import { ConfirmModal } from './components/ConfirmModal';
 import { downloadTextFile } from './utils/export';
 import {
   FileSystemDirectoryHandleLike,
@@ -80,6 +81,7 @@ export default function App() {
   const [activeEnvId, setActiveEnvId] = useState<string>(() => loadInitialEnvironments()[0].id);
   const [activeTab, setActiveTab] = useState<Tab>('matrix');
   const [creatingEnv, setCreatingEnv] = useState(false);
+  const [confirmingDeleteEnv, setConfirmingDeleteEnv] = useState(false);
   const [newEnvName, setNewEnvName] = useState('');
   const [newEnvDesc, setNewEnvDesc] = useState('');
   const [toast, setToast] = useState<string | null>(null);
@@ -329,15 +331,25 @@ export default function App() {
     showToast(`Создано окружение «${created.name}»`);
   };
 
-  const handleDeleteEnv = () => {
+  const handleDeleteEnvClick = () => {
     if (environments.length <= 1) {
       alert('Нельзя удалить последнее окружение.');
       return;
     }
-    if (!confirm(`Удалить окружение «${activeEnv.name}»?`)) return;
+    setConfirmingDeleteEnv(true);
+  };
+
+  const confirmDeleteEnv = () => {
+    if (environments.length <= 1) {
+      setConfirmingDeleteEnv(false);
+      return;
+    }
+    const deletedName = activeEnv.name;
     const remaining = environments.filter((e) => e.id !== activeEnv.id);
     setEnvironments(remaining);
     setActiveEnvId(remaining[0].id);
+    setConfirmingDeleteEnv(false);
+    showToast(`Удалено окружение «${deletedName}»`);
   };
 
   // Stats (игнорируемые правила не участвуют в прогрессе)
@@ -481,7 +493,7 @@ export default function App() {
 
             {environments.length > 1 && (
               <button
-                onClick={handleDeleteEnv}
+                onClick={handleDeleteEnvClick}
                 title="Удалить текущее окружение"
                 className="rounded-lg border border-slate-200 dark:border-slate-700 p-1.5 text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
               >
@@ -631,6 +643,17 @@ export default function App() {
             </div>
           </form>
         </div>
+      )}
+
+      {/* Confirm Delete Environment Modal */}
+      {confirmingDeleteEnv && (
+        <ConfirmModal
+          title="Удалить окружение?"
+          message={`Вы уверены, что хотите удалить окружение «${activeEnv.name}» вместе со всеми его пулами и правилами?`}
+          detail={`Пулов: ${activeEnv.pools.length} · Правил: ${activeEnv.rules.length}`}
+          onConfirm={confirmDeleteEnv}
+          onCancel={() => setConfirmingDeleteEnv(false)}
+        />
       )}
 
       {/* Toast */}

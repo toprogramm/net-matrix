@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Plus, Trash2, Pencil, Server, Monitor, Globe, Check, X } from 'lucide-react';
 import { DevicePool, HostItem, PoolKind } from '../types';
+import { ConfirmModal } from './ConfirmModal';
 
 interface PoolsViewProps {
   pools: DevicePool[];
@@ -29,6 +30,18 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
   const [editingPool, setEditingPool] = useState<DevicePool | null>(null);
   const [isNewPool, setIsNewPool] = useState(false);
   const [hostDrafts, setHostDrafts] = useState<Record<string, { ip: string; hostname: string; note: string }>>({});
+  const [editingHost, setEditingHost] = useState<{
+    poolId: string;
+    hostId: string;
+    ip: string;
+    hostname: string;
+    note: string;
+  } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<
+    | { type: 'pool'; pool: DevicePool }
+    | { type: 'host'; pool: DevicePool; host: HostItem }
+    | null
+  >(null);
 
   const openNewPool = () => {
     setIsNewPool(true);
@@ -55,9 +68,26 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
     setIsNewPool(false);
   };
 
-  const deletePool = (id: string) => {
-    if (!confirm('Удалить этот пул устройств? Правила, ссылающиеся на него, потеряют привязку.')) return;
-    onChange(pools.filter((p) => p.id !== id));
+  const confirmDelete = () => {
+    if (!pendingDelete) return;
+    if (pendingDelete.type === 'pool') {
+      if (editingHost?.poolId === pendingDelete.pool.id) {
+        setEditingHost(null);
+      }
+      onChange(pools.filter((p) => p.id !== pendingDelete.pool.id));
+    } else {
+      if (editingHost?.hostId === pendingDelete.host.id) {
+        setEditingHost(null);
+      }
+      onChange(
+        pools.map((p) =>
+          p.id === pendingDelete.pool.id
+            ? { ...p, hosts: p.hosts.filter((h) => h.id !== pendingDelete.host.id) }
+            : p
+        )
+      );
+    }
+    setPendingDelete(null);
   };
 
   const addHost = (poolId: string) => {
@@ -75,12 +105,38 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
     setHostDrafts((prev) => ({ ...prev, [poolId]: { ip: '', hostname: '', note: '' } }));
   };
 
-  const removeHost = (poolId: string, hostId: string) => {
+  const startEditHost = (poolId: string, host: HostItem) => {
+    setEditingHost({
+      poolId,
+      hostId: host.id,
+      ip: host.ip,
+      hostname: host.hostname || '',
+      note: host.note || '',
+    });
+  };
+
+  const saveEditHost = () => {
+    if (!editingHost || !editingHost.ip.trim()) return;
     onChange(
       pools.map((p) =>
-        p.id === poolId ? { ...p, hosts: p.hosts.filter((h) => h.id !== hostId) } : p
+        p.id === editingHost.poolId
+          ? {
+              ...p,
+              hosts: p.hosts.map((h) =>
+                h.id === editingHost.hostId
+                  ? {
+                      ...h,
+                      ip: editingHost.ip.trim(),
+                      hostname: editingHost.hostname.trim() || undefined,
+                      note: editingHost.note.trim() || undefined,
+                    }
+                  : h
+              ),
+            }
+          : p
       )
     );
+    setEditingHost(null);
   };
 
   return (
@@ -144,7 +200,7 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
                         <Pencil className="w-4 h-4" />
                       </button>
                       <button
-                        onClick={() => deletePool(pool.id)}
+                        onClick={() => setPendingDelete({ type: 'pool', pool })}
                         title="Удалить пул"
                         className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
                       >
@@ -169,29 +225,130 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
                     </div>
                     {pool.hosts.length > 0 && (
                       <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 mb-2">
-                        {pool.hosts.map((host) => (
-                          <div
-                            key={host.id}
-                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
-                          >
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-                              <span className="font-mono font-medium text-slate-900 dark:text-slate-100">{host.ip}</span>
-                              {host.hostname && (
-                                <span className="text-slate-600 dark:text-slate-300 truncate">{host.hostname}</span>
-                              )}
-                              {host.note && (
-                                <span className="text-slate-400 dark:text-slate-500 italic truncate">— {host.note}</span>
-                              )}
-                            </div>
-                            <button
-                              onClick={() => removeHost(pool.id, host.id)}
-                              className="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-0.5 cursor-pointer shrink-0"
-                              title="Удалить хост"
+                        {pool.hosts.map((host) => {
+                          const isEditingThisHost =
+                            editingHost?.poolId === pool.id && editingHost?.hostId === host.id;
+
+                          if (isEditingThisHost) {
+                            return (
+                              <div
+                                key={host.id}
+                                className="grid grid-cols-12 gap-1.5 px-2 py-1.5 bg-indigo-50/40 dark:bg-indigo-950/20"
+                              >
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  placeholder="IP или FQDN"
+                                  value={editingHost.ip}
+                                  onChange={(e) =>
+                                    setEditingHost({ ...editingHost, ip: e.target.value })
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      saveEditHost();
+                                    } else if (e.key === 'Escape') {
+                                      e.preventDefault();
+                                      setEditingHost(null);
+                                    }
+                                  }}
+                                  className="col-span-4 rounded-md border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                                />
+                                <input
+                                  type="text"
+                                  placeholder="Hostname (опц.)"
+                                  value={editingHost.hostname}
+                                  onChange={(e) =>
+                                    setEditingHost({ ...editingHost, hostname: e.target.value })
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      saveEditHost();
+                                    } else if (e.key === 'Escape') {
+                                      e.preventDefault();
+                                      setEditingHost(null);
+                                    }
+                                  }}
+                                  className="col-span-3 rounded-md border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                                />
+                                <input
+                                  type="text"
+                                  placeholder="Заметка"
+                                  value={editingHost.note}
+                                  onChange={(e) =>
+                                    setEditingHost({ ...editingHost, note: e.target.value })
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      saveEditHost();
+                                    } else if (e.key === 'Escape') {
+                                      e.preventDefault();
+                                      setEditingHost(null);
+                                    }
+                                  }}
+                                  className="col-span-3 rounded-md border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                                />
+                                <div className="col-span-2 flex items-center justify-end gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={saveEditHost}
+                                    disabled={!editingHost.ip.trim()}
+                                    className="inline-flex items-center justify-center rounded-md bg-emerald-600 p-1 text-white hover:bg-emerald-500 disabled:opacity-40 cursor-pointer"
+                                    title="Сохранить изменения"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingHost(null)}
+                                    className="inline-flex items-center justify-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-1 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                                    title="Отмена"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div
+                              key={host.id}
+                              onDoubleClick={() => startEditHost(pool.id, host)}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
                             >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ))}
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                                <span className="font-mono font-medium text-slate-900 dark:text-slate-100">{host.ip}</span>
+                                {host.hostname && (
+                                  <span className="text-slate-600 dark:text-slate-300 truncate">{host.hostname}</span>
+                                )}
+                                {host.note && (
+                                  <span className="text-slate-400 dark:text-slate-500 italic truncate">— {host.note}</span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-0.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => startEditHost(pool.id, host)}
+                                  className="rounded p-1 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                                  title="Редактировать хост"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingDelete({ type: 'host', pool, host })}
+                                  className="rounded p-1 text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                                  title="Удалить хост"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
 
@@ -376,6 +533,30 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
             </div>
           </form>
         </div>
+      )}
+      {/* Confirm Delete Modal */}
+      {pendingDelete && (
+        <ConfirmModal
+          title={pendingDelete.type === 'pool' ? 'Удалить пул устройств?' : 'Удалить хост?'}
+          message={
+            pendingDelete.type === 'pool'
+              ? `Вы уверены, что хотите удалить пул «${pendingDelete.pool.name}»? Правила, ссылающиеся на него, потеряют привязку.`
+              : `Вы уверены, что хотите удалить хост из пула «${pendingDelete.pool.name}»?`
+          }
+          detail={
+            pendingDelete.type === 'host'
+              ? [
+                  pendingDelete.host.ip,
+                  pendingDelete.host.hostname,
+                  pendingDelete.host.note,
+                ]
+                  .filter(Boolean)
+                  .join(' — ')
+              : pendingDelete.pool.subnet || pendingDelete.pool.vlan || undefined
+          }
+          onConfirm={confirmDelete}
+          onCancel={() => setPendingDelete(null)}
+        />
       )}
     </div>
   );

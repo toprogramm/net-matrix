@@ -16,6 +16,7 @@ import {
 import { ConnectivityRule, DevicePool, EndpointRef, Protocol } from '../types';
 import { getEffectiveScope, resolveEndpoint } from '../utils/export';
 import { CheckModal } from './CheckModal';
+import { ConfirmModal } from './ConfirmModal';
 
 interface MatrixViewProps {
   pools: DevicePool[];
@@ -36,6 +37,7 @@ export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
   const [editingRule, setEditingRule] = useState<ConnectivityRule | null>(null);
   const [isNewRule, setIsNewRule] = useState(false);
   const [checkingRule, setCheckingRule] = useState<ConnectivityRule | null>(null);
+  const [deletingRule, setDeletingRule] = useState<ConnectivityRule | null>(null);
 
   const groups = useMemo(() => {
     const set = new Set<string>();
@@ -146,8 +148,10 @@ export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
     onChange(next);
   };
 
-  const deleteRule = (id: string) => {
-    onChange(rules.filter((r) => r.id !== id));
+  const confirmDeleteRule = () => {
+    if (!deletingRule) return;
+    onChange(rules.filter((r) => r.id !== deletingRule.id));
+    setDeletingRule(null);
   };
 
   return (
@@ -453,7 +457,7 @@ export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
                           <Copy className="w-3.5 h-3.5" />
                         </button>
                         <button
-                          onClick={() => deleteRule(rule.id)}
+                          onClick={() => setDeletingRule(rule)}
                           title="Удалить"
                           className="rounded p-1 text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
                         >
@@ -647,6 +651,25 @@ export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
           </form>
         </div>
       )}
+      {/* Confirm Delete Rule Modal */}
+      {deletingRule && (() => {
+        const src = resolveEndpoint(deletingRule.source, pools);
+        const dst = resolveEndpoint(deletingRule.destination, pools);
+        const detailParts = [
+          `${src.title} → ${dst.title}`,
+          `${deletingRule.protocol}${deletingRule.ports ? ` ${deletingRule.ports}` : ''}`,
+          deletingRule.purpose,
+        ].filter(Boolean);
+        return (
+          <ConfirmModal
+            title="Удалить правило связности?"
+            message="Вы уверены, что хотите удалить это правило из матрицы?"
+            detail={detailParts.join(' · ')}
+            onConfirm={confirmDeleteRule}
+            onCancel={() => setDeletingRule(null)}
+          />
+        );
+      })()}
     </div>
   );
 }
