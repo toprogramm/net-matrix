@@ -1,0 +1,806 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Plus,
+  Search,
+  Pencil,
+  Trash2,
+  Copy,
+  ArrowRight,
+  Check,
+  X,
+  CheckCircle2,
+  Circle,
+  Terminal,
+  Ban,
+} from 'lucide-react';
+import { ConnectivityRule, DevicePool, EndpointRef, Protocol } from '../types';
+import { getEffectiveScope, resolveEndpoint } from '../utils/export';
+import { CheckModal } from './CheckModal';
+
+interface MatrixViewProps {
+  pools: DevicePool[];
+  rules: ConnectivityRule[];
+  onChange: (rules: ConnectivityRule[]) => void;
+}
+
+type StatusFilter = 'all' | 'active' | 'todo' | 'unverified' | 'ready' | 'ignored';
+
+const PROTOCOLS: Protocol[] = ['TCP', 'UDP', 'TCP+UDP', 'ICMP', 'ANY'];
+
+export function MatrixView({ pools, rules, onChange }: MatrixViewProps) {
+  const [search, setSearch] = useState('');
+  const [groupFilter, setGroupFilter] = useState('all');
+  const [poolFilter, setPoolFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+
+  const [editingRule, setEditingRule] = useState<ConnectivityRule | null>(null);
+  const [isNewRule, setIsNewRule] = useState(false);
+  const [checkingRule, setCheckingRule] = useState<ConnectivityRule | null>(null);
+
+  const groups = useMemo(() => {
+    const set = new Set<string>();
+    rules.forEach((r) => {
+      if (r.group) set.add(r.group);
+    });
+    return Array.from(set);
+  }, [rules]);
+
+  const filteredRules = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rules.filter((rule) => {
+      if (groupFilter !== 'all' && rule.group !== groupFilter) return false;
+      if (
+        poolFilter !== 'all' &&
+        rule.source.poolId !== poolFilter &&
+        rule.destination.poolId !== poolFilter
+      ) {
+        return false;
+      }
+      if (statusFilter === 'active' && rule.ignored) return false;
+      if (statusFilter === 'todo' && (rule.done || rule.ignored)) return false;
+      if (statusFilter === 'unverified' && (rule.verified || rule.ignored)) return false;
+      if (statusFilter === 'ready' && (!(rule.done && rule.verified) || rule.ignored)) return false;
+      if (statusFilter === 'ignored' && !rule.ignored) return false;
+
+      if (q) {
+        const src = resolveEndpoint(rule.source, pools);
+        const dst = resolveEndpoint(rule.destination, pools);
+        const haystack = [
+          rule.group,
+          src.title,
+          src.vlan,
+          src.address,
+          dst.title,
+          dst.vlan,
+          dst.address,
+          rule.protocol,
+          rule.ports,
+          rule.purpose,
+          rule.comment || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [rules, pools, search, groupFilter, poolFilter, statusFilter]);
+
+  const toggleField = (id: string, field: 'done' | 'verified' | 'ignored') => {
+    onChange(
+      rules.map((r) => {
+        if (r.id !== id) return r;
+        const nextVal = !r[field];
+        if (field === 'ignored') {
+          return { ...r, ignored: nextVal };
+        }
+        // Если отметили "Доступ есть", логично считать что правило также исполнено
+        if (field === 'verified' && nextVal && !r.done) {
+          return { ...r, verified: true, done: true, ignored: false };
+        }
+        return { ...r, [field]: nextVal, ignored: nextVal ? false : r.ignored };
+      })
+    );
+  };
+
+  const openNewRule = () => {
+    setIsNewRule(true);
+    setEditingRule({
+      id: `r-${Date.now()}`,
+      group: groups[0] || 'Основное',
+      source: { poolId: pools[0]?.id },
+      destination: { poolId: pools[1]?.id || pools[0]?.id },
+      protocol: 'TCP',
+      ports: '443',
+      purpose: '',
+      done: false,
+      verified: false,
+      comment: '',
+    });
+  };
+
+  const saveRule = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRule) return;
+    if (isNewRule) {
+      onChange([...rules, editingRule]);
+    } else {
+      onChange(rules.map((r) => (r.id === editingRule.id ? editingRule : r)));
+    }
+    setEditingRule(null);
+    setIsNewRule(false);
+  };
+
+  const duplicateRule = (rule: ConnectivityRule) => {
+    const copy: ConnectivityRule = {
+      ...rule,
+      id: `r-${Date.now()}`,
+      source: { ...rule.source },
+      destination: { ...rule.destination },
+      done: false,
+      verified: false,
+    };
+    const idx = rules.findIndex((r) => r.id === rule.id);
+    const next = [...rules];
+    next.splice(idx + 1, 0, copy);
+    onChange(next);
+  };
+
+  const deleteRule = (id: string) => {
+    onChange(rules.filter((r) => r.id !== id));
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Filters & actions */}
+      <div className="flex flex-wrap items-center gap-2.5 bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Поиск по пулам, VLAN, IP, портам, описанию..."
+            className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 pl-9 pr-3 py-1.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+          />
+        </div>
+
+        <select
+          value={groupFilter}
+          onChange={(e) => setGroupFilter(e.target.value)}
+          className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-sm text-slate-700 dark:text-slate-200 focus:border-indigo-500 focus:outline-none"
+        >
+          <option value="all">Все группы</option>
+          {groups.map((g) => (
+            <option key={g} value={g}>
+              {g}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={poolFilter}
+          onChange={(e) => setPoolFilter(e.target.value)}
+          className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-sm text-slate-700 dark:text-slate-200 max-w-[200px] focus:border-indigo-500 focus:outline-none"
+        >
+          <option value="all">Все пулы</option>
+          {pools.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+          className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-sm text-slate-700 dark:text-slate-200 focus:border-indigo-500 focus:outline-none"
+        >
+          <option value="all">Любой статус</option>
+          <option value="active">Только актуальные (без игнора)</option>
+          <option value="todo">Не исполнено</option>
+          <option value="unverified">Не проверено</option>
+          <option value="ready">Исполнено и проверено</option>
+          <option value="ignored">Игнор (не требуется)</option>
+        </select>
+
+        <button
+          onClick={openNewRule}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-sm font-medium text-white shadow-xs hover:bg-indigo-500 cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          Новое правило
+        </button>
+      </div>
+
+      {/* Table */}
+      <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
+        <table className="w-full text-left border-collapse">
+          <thead>
+            <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <th className="py-2.5 px-3">Источник (Откуда)</th>
+              <th className="py-2.5 px-1 w-6"></th>
+              <th className="py-2.5 px-3">Назначение (Куда)</th>
+              <th className="py-2.5 px-3">Протокол / Порты</th>
+              <th className="py-2.5 px-3">Назначение / Комментарий</th>
+              <th className="py-2.5 px-2 text-center w-24">Исполнено</th>
+              <th className="py-2.5 px-2 text-center w-24">Доступ есть</th>
+              <th className="py-2.5 px-2 text-center w-20">Игнор</th>
+              <th className="py-2.5 px-2 w-28"></th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
+            {filteredRules.length === 0 ? (
+              <tr>
+                <td colSpan={9} className="py-10 text-center text-slate-400 dark:text-slate-500">
+                  Правил по текущему фильтру не найдено.
+                </td>
+              </tr>
+            ) : (
+              filteredRules.map((rule) => {
+                const src = resolveEndpoint(rule.source, pools);
+                const dst = resolveEndpoint(rule.destination, pools);
+                const rowBg = rule.ignored
+                  ? 'bg-rose-50/45 dark:bg-rose-950/20 hover:bg-rose-50/70 dark:hover:bg-rose-950/35 border-l-4 border-l-rose-500/80'
+                  : rule.done && rule.verified
+                  ? 'bg-emerald-50/35 dark:bg-emerald-950/25 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/40'
+                  : rule.done
+                  ? 'bg-amber-50/30 dark:bg-amber-950/20 hover:bg-amber-50/50 dark:hover:bg-amber-950/35'
+                  : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/50';
+
+                return (
+                  <tr key={rule.id} className={`transition-colors ${rowBg}`}>
+                    <td className="py-2.5 px-3 align-top">
+                      <div
+                        className={`font-medium leading-snug ${
+                          rule.ignored
+                            ? 'line-through text-slate-400 dark:text-slate-500'
+                            : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                      >
+                        {src.title}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
+                        {src.vlan !== '—' && (
+                          <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-slate-600 dark:text-slate-300">
+                            {src.vlan}
+                          </span>
+                        )}
+                        <span
+                          className={`font-mono break-all ${
+                            rule.ignored
+                              ? 'line-through text-slate-400 dark:text-slate-500'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {src.address}
+                        </span>
+                      </div>
+                    </td>
+
+                    <td className="py-3 px-1 align-top text-slate-300 dark:text-slate-600">
+                      <ArrowRight className="w-4 h-4" />
+                    </td>
+
+                    <td className="py-2.5 px-3 align-top">
+                      <div
+                        className={`font-medium leading-snug ${
+                          rule.ignored
+                            ? 'line-through text-slate-400 dark:text-slate-500'
+                            : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                      >
+                        {dst.title}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
+                        {dst.vlan !== '—' && (
+                          <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-slate-600 dark:text-slate-300">
+                            {dst.vlan}
+                          </span>
+                        )}
+                        <span
+                          className={`font-mono break-all ${
+                            rule.ignored
+                              ? 'line-through text-slate-400 dark:text-slate-500'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {dst.address}
+                        </span>
+                      </div>
+                    </td>
+
+                    <td className="py-2.5 px-3 align-top">
+                      <div className="inline-flex flex-wrap items-center gap-1">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-xs font-semibold ${
+                            rule.ignored
+                              ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 line-through'
+                              : 'bg-indigo-50 dark:bg-indigo-950/70 border border-transparent dark:border-indigo-800/60 text-indigo-700 dark:text-indigo-300'
+                          }`}
+                        >
+                          {rule.protocol}
+                        </span>
+                        <span
+                          className={`font-mono text-xs break-all ${
+                            rule.ignored
+                              ? 'line-through text-slate-400 dark:text-slate-500'
+                              : 'text-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          {rule.ports || '—'}
+                        </span>
+                      </div>
+                      {rule.group && (
+                        <div className="mt-1">
+                          <span className="inline-block rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                            {rule.group}
+                          </span>
+                        </div>
+                      )}
+                    </td>
+
+                    <td className="py-2.5 px-3 align-top max-w-xs">
+                      {rule.ignored && (
+                        <div className="mb-1">
+                          <span className="inline-flex items-center gap-1 rounded-md border border-rose-300 dark:border-rose-700/80 bg-rose-100 dark:bg-rose-950/90 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-rose-700 dark:text-rose-300">
+                            <Ban className="w-3 h-3" />
+                            Игнор — не требуется
+                          </span>
+                        </div>
+                      )}
+                      <div
+                        className={`text-xs leading-relaxed ${
+                          rule.ignored
+                            ? 'line-through text-slate-400 dark:text-slate-500'
+                            : 'text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {rule.purpose}
+                      </div>
+                      {rule.comment && (
+                        <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 italic">
+                          {rule.comment}
+                        </div>
+                      )}
+                    </td>
+
+                    <td className="py-2.5 px-2 align-top text-center">
+                      <button
+                        type="button"
+                        onClick={() => toggleField(rule.id, 'done')}
+                        title="Отметить: правило исполнено сетевиками"
+                        className={`inline-flex items-center justify-center rounded-lg p-1.5 transition-colors cursor-pointer ${
+                          rule.done
+                            ? 'text-amber-600 dark:text-amber-400 bg-amber-100/70 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900/60'
+                            : 'text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {rule.done ? (
+                          <CheckCircle2 className="w-5 h-5" />
+                        ) : (
+                          <Circle className="w-5 h-5" />
+                        )}
+                      </button>
+                    </td>
+
+                    <td className="py-2.5 px-2 align-top text-center">
+                      <button
+                        type="button"
+                        onClick={() => toggleField(rule.id, 'verified')}
+                        title="Отметить: сетевой доступ проверен и работает"
+                        className={`inline-flex items-center justify-center rounded-lg p-1.5 transition-colors cursor-pointer ${
+                          rule.verified && !rule.ignored
+                            ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-100/80 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
+                            : 'text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {rule.verified && !rule.ignored ? (
+                          <CheckCircle2 className="w-5 h-5" />
+                        ) : (
+                          <Circle className="w-5 h-5" />
+                        )}
+                      </button>
+                    </td>
+
+                    <td className="py-2.5 px-2 align-top text-center">
+                      <button
+                        type="button"
+                        onClick={() => toggleField(rule.id, 'ignored')}
+                        title={
+                          rule.ignored
+                            ? 'Вернуть правило в работу'
+                            : 'Игнорировать правило (не требуется, не попадает в выгрузку и прогресс)'
+                        }
+                        className={`inline-flex items-center justify-center rounded-lg p-1.5 transition-colors cursor-pointer ${
+                          rule.ignored
+                            ? 'text-white bg-rose-600 hover:bg-rose-500 shadow-xs'
+                            : 'text-slate-300 dark:text-slate-600 hover:text-rose-500 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50'
+                        }`}
+                      >
+                        <Ban className="w-4 h-4" />
+                      </button>
+                    </td>
+
+                    <td className="py-2.5 px-2 align-top text-right">
+                      <div className="inline-flex items-center gap-0.5">
+                        <button
+                          onClick={() => setCheckingRule(rule)}
+                          title="Проверить доступ (tnc / nc / telnet / curl)"
+                          className="rounded p-1 text-indigo-500 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/70 cursor-pointer"
+                        >
+                          <Terminal className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => {
+                            setIsNewRule(false);
+                            setEditingRule({
+                              ...rule,
+                              source: { ...rule.source },
+                              destination: { ...rule.destination },
+                            });
+                          }}
+                          title="Редактировать"
+                          className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => duplicateRule(rule)}
+                          title="Дублировать"
+                          className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => deleteRule(rule.id)}
+                          title="Удалить"
+                          className="rounded p-1 text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Check Connectivity Modal */}
+      {checkingRule && (
+        <CheckModal
+          rule={checkingRule}
+          pools={pools}
+          onClose={() => setCheckingRule(null)}
+          onMarkVerified={(ruleId) => {
+            onChange(
+              rules.map((r) => (r.id === ruleId ? { ...r, done: true, verified: true } : r))
+            );
+          }}
+        />
+      )}
+
+      {/* Modal for Create / Edit Rule */}
+      {editingRule && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto">
+          <form
+            onSubmit={saveRule}
+            className="w-full max-w-2xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xl space-y-4 my-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                {isNewRule ? 'Новое правило сетевой связности' : 'Редактировать правило'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingRule(null)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <EndpointEditor
+                label="Откуда (Источник)"
+                value={editingRule.source}
+                pools={pools}
+                onChange={(source) => setEditingRule({ ...editingRule, source })}
+              />
+              <EndpointEditor
+                label="Куда (Назначение)"
+                value={editingRule.destination}
+                pools={pools}
+                onChange={(destination) => setEditingRule({ ...editingRule, destination })}
+              />
+            </div>
+
+            <div className="grid grid-cols-12 gap-3">
+              <div className="col-span-4 sm:col-span-3">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Протокол</label>
+                <select
+                  value={editingRule.protocol}
+                  onChange={(e) =>
+                    setEditingRule({ ...editingRule, protocol: e.target.value as Protocol })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-indigo-500 focus:outline-none"
+                >
+                  {PROTOCOLS.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-span-8 sm:col-span-5">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Порты</label>
+                <input
+                  type="text"
+                  value={editingRule.ports}
+                  onChange={(e) => setEditingRule({ ...editingRule, ports: e.target.value })}
+                  placeholder="443 или 80, 443 или 16500-16509"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+              <div className="col-span-12 sm:col-span-4">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Группа</label>
+                <input
+                  type="text"
+                  list="rule-groups-list"
+                  value={editingRule.group}
+                  onChange={(e) => setEditingRule({ ...editingRule, group: e.target.value })}
+                  placeholder="XenServer / Citrix / AD"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                />
+                <datalist id="rule-groups-list">
+                  {groups.map((g) => (
+                    <option key={g} value={g} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Назначение доступа
+              </label>
+              <input
+                type="text"
+                value={editingRule.purpose}
+                onChange={(e) => setEditingRule({ ...editingRule, purpose: e.target.value })}
+                placeholder="Например: HDX (ICA), регистрация VDA, управление по HTTPS"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Комментарий / номер заявки (опционально)
+              </label>
+              <input
+                type="text"
+                value={editingRule.comment || ''}
+                onChange={(e) => setEditingRule({ ...editingRule, comment: e.target.value })}
+                placeholder="Например: Заявка NET-1042, проверено Test-NetConnection"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-5 pt-1">
+              <label className="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editingRule.done}
+                  onChange={(e) => setEditingRule({ ...editingRule, done: e.target.checked })}
+                  className="rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500"
+                />
+                Исполнено сетевиками
+              </label>
+              <label className="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editingRule.verified}
+                  onChange={(e) =>
+                    setEditingRule({
+                      ...editingRule,
+                      verified: e.target.checked,
+                      done: e.target.checked ? true : editingRule.done,
+                      ignored: e.target.checked ? false : editingRule.ignored,
+                    })
+                  }
+                  className="rounded border-slate-300 dark:border-slate-600 text-emerald-600 focus:ring-emerald-500"
+                />
+                Доступ проверен (есть связь)
+              </label>
+              <label className="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editingRule.ignored)}
+                  onChange={(e) =>
+                    setEditingRule({ ...editingRule, ignored: e.target.checked })
+                  }
+                  className="rounded border-slate-300 dark:border-slate-600 text-slate-600 focus:ring-slate-500"
+                />
+                Игнорировать (не требуется)
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingRule(null)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                Сохранить
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EndpointEditor({
+  label,
+  value,
+  pools,
+  onChange,
+}: {
+  label: string;
+  value: EndpointRef;
+  pools: DevicePool[];
+  onChange: (next: EndpointRef) => void;
+}) {
+  const selectedPool = pools.find((p) => p.id === value.poolId);
+  const scope = getEffectiveScope(value);
+
+  return (
+    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 p-3 space-y-2.5">
+      <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">{label}</div>
+
+      <div>
+        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Пул устройств</label>
+        <select
+          value={value.poolId || ''}
+          onChange={(e) => {
+            const nextPoolId = e.target.value || undefined;
+            onChange({
+              ...value,
+              poolId: nextPoolId,
+              scope: nextPoolId ? 'subnet' : 'custom',
+              customAddress: '',
+            });
+          }}
+          className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-indigo-500 focus:outline-none"
+        >
+          <option value="">— Без пула (произвольный адрес) —</option>
+          {pools.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name} {p.vlan ? `(${p.vlan})` : ''}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {selectedPool && (
+        <div className="space-y-1.5 rounded-md border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900/80 p-2">
+          <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={scope === 'subnet'}
+              onChange={(e) =>
+                onChange({
+                  ...value,
+                  scope: e.target.checked ? 'subnet' : 'custom',
+                  customAddress: e.target.checked ? '' : value.customAddress,
+                })
+              }
+              className="mt-0.5 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span className="leading-snug">
+              <span className="font-medium">Весь пул</span>
+              <span className="block text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                Подсеть: {selectedPool.subnet || 'не указана'}
+              </span>
+            </span>
+          </label>
+
+          <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={scope === 'hosts'}
+              onChange={(e) =>
+                onChange({
+                  ...value,
+                  scope: e.target.checked ? 'hosts' : 'subnet',
+                  customAddress: '',
+                })
+              }
+              className="mt-0.5 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span className="leading-snug">
+              <span className="font-medium">Все машины пула (конкретные IP)</span>
+              <span className="block text-[11px] font-mono text-slate-500 dark:text-slate-400 break-all">
+                {selectedPool.hosts.length > 0
+                  ? selectedPool.hosts.map((h) => h.ip).join(', ')
+                  : 'В пуле пока нет хостов'}
+              </span>
+            </span>
+          </label>
+        </div>
+      )}
+
+      {!value.poolId && (
+        <div>
+          <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Название (подпись)</label>
+          <input
+            type="text"
+            value={value.customLabel || ''}
+            onChange={(e) => onChange({ ...value, customLabel: e.target.value })}
+            placeholder="Например: Внешний NTP / Proxy"
+            className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+          />
+        </div>
+      )}
+
+      <div>
+        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+          {selectedPool
+            ? 'Или укажите конкретный IP / адрес вручную'
+            : 'IP / подсеть / FQDN'}
+        </label>
+        <input
+          type="text"
+          value={scope === 'custom' ? value.customAddress || '' : ''}
+          onChange={(e) => {
+            const addr = e.target.value;
+            onChange({
+              ...value,
+              scope: addr.trim() ? 'custom' : selectedPool ? 'subnet' : 'custom',
+              customAddress: addr,
+            });
+          }}
+          placeholder={selectedPool?.subnet || '10.10.120.10 или domain.com'}
+          className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+        />
+      </div>
+
+      {selectedPool && selectedPool.hosts.length > 0 && (
+        <div className="flex flex-wrap gap-1 pt-0.5">
+          {selectedPool.hosts.map((h) => (
+            <button
+              key={h.id}
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...value,
+                  scope: 'custom',
+                  customAddress: h.ip,
+                })
+              }
+              className={`rounded px-1.5 py-0.5 text-[11px] font-mono cursor-pointer ${
+                scope === 'custom' && value.customAddress === h.ip
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+              title={h.hostname || h.note || h.ip}
+            >
+              {h.ip}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

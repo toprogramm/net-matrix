@@ -1,0 +1,340 @@
+import { useEffect, useState } from 'react';
+import { X, Copy, Check, Terminal, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { ConnectivityRule, DevicePool } from '../types';
+import { buildCheckCommand, CheckOS, CheckTool, extractTargets } from '../utils/checkCommands';
+import { copyToClipboard, resolveEndpoint } from '../utils/export';
+
+interface CheckModalProps {
+  rule: ConnectivityRule;
+  pools: DevicePool[];
+  onClose: () => void;
+  onMarkVerified: (ruleId: string) => void;
+}
+
+const TOOL_KEY = 'netmatrix_check_tool_v1';
+const OS_KEY = 'netmatrix_check_os_v1';
+
+const TOOLS: { id: CheckTool; label: string; linuxHint: string; winHint: string }[] = [
+  { id: 'tnc', label: 'tnc', linuxHint: 'PowerShell', winHint: 'PowerShell (TCP)' },
+  { id: 'ps-udp', label: 'PS UDP', linuxHint: 'PowerShell', winHint: 'UdpClient (UDP)' },
+  { id: 'nc', label: 'nc', linuxHint: 'netcat (рек.)', winHint: 'WSL / Git Bash' },
+  { id: 'curl', label: 'curl', linuxHint: 'bash + curl', winHint: 'PowerShell curl.exe' },
+  { id: 'telnet', label: 'telnet', linuxHint: 'timeout + telnet', winHint: 'по одной строке' },
+];
+
+function loadInitialOS(): CheckOS {
+  try {
+    const saved = localStorage.getItem(OS_KEY);
+    if (saved === 'linux' || saved === 'windows') return saved;
+  } catch {
+    // ignore
+  }
+  return 'windows';
+}
+
+function loadInitialTool(): CheckTool {
+  try {
+    const saved = localStorage.getItem(TOOL_KEY);
+    if (
+      saved === 'tnc' ||
+      saved === 'ps-udp' ||
+      saved === 'nc' ||
+      saved === 'telnet' ||
+      saved === 'curl'
+    ) {
+      return saved;
+    }
+  } catch {
+    // ignore
+  }
+  return 'tnc';
+}
+
+export function CheckModal({ rule, pools, onClose, onMarkVerified }: CheckModalProps) {
+  const [os, setOs] = useState<CheckOS>(loadInitialOS);
+  const [tool, setTool] = useState<CheckTool>(loadInitialTool);
+  const initialTargets = extractTargets(rule, pools);
+  const [targetInput, setTargetInput] = useState(initialTargets.join(', '));
+  const [portsInput, setPortsInput] = useState(rule.ports || '443');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const src = resolveEndpoint(rule.source, pools);
+  const dst = resolveEndpoint(rule.destination, pools);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(OS_KEY, os);
+    } catch {
+      // ignore
+    }
+  }, [os]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TOOL_KEY, tool);
+    } catch {
+      // ignore
+    }
+  }, [tool]);
+
+  const parsedTargets = targetInput
+    .split(/[,;\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const { batchCommand, individualCommands, note } = buildCheckCommand(
+    os,
+    tool,
+    parsedTargets,
+    portsInput,
+    rule.protocol
+  );
+
+  const copyText = async (text: string, key: string) => {
+    await copyToClipboard(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1600);
+  };
+
+  const handleOsChange = (nextOs: CheckOS) => {
+    setOs(nextOs);
+    if (nextOs === 'linux' && (tool === 'tnc' || tool === 'ps-udp')) {
+      setTool('nc');
+    } else if (nextOs === 'windows' && tool === 'nc') {
+      setTool('tnc');
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto">
+      <div className="w-full max-w-2xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xl space-y-4 my-auto">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400">
+              <Terminal className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Проверка доступности соединения
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Запустите с источника:{' '}
+                <span className="font-medium text-slate-700 dark:text-slate-300">
+                  {src.title} ({src.address})
+                </span>
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* OS Switcher */}
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">ОС источника:</span>
+          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/70 p-0.5">
+            <button
+              type="button"
+              onClick={() => handleOsChange('windows')}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                os === 'windows'
+                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Windows (PowerShell)
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOsChange('linux')}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                os === 'linux'
+                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Linux / macOS
+            </button>
+          </div>
+        </div>
+
+        {/* Tool selector */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          {TOOLS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTool(t.id)}
+              className={`rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer ${
+                tool === t.id
+                  ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300'
+                  : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <div className="font-mono text-sm font-semibold">{t.label}</div>
+              <div className="text-[11px] opacity-75">
+                {os === 'windows' ? t.winHint : t.linuxHint}
+              </div>
+            </button>
+          ))}
+        </div>
+
+        {/* Editable target & ports for quick testing */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div className="sm:col-span-7">
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Куда проверяем (IP / FQDN через запятую)
+            </label>
+            <input
+              type="text"
+              value={targetInput}
+              onChange={(e) => setTargetInput(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-indigo-500 focus:outline-none"
+            />
+            {dst.pool && dst.pool.hosts.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => setTargetInput(dst.pool!.hosts.map((h) => h.ip).join(', '))}
+                  className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                >
+                  Все хосты пула
+                </button>
+                {dst.pool.hosts.map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    onClick={() => setTargetInput(h.ip)}
+                    className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 text-[11px] font-mono text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                    title={h.hostname || h.note || h.ip}
+                  >
+                    {h.ip}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="sm:col-span-5">
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Порты ({rule.protocol})
+            </label>
+            <input
+              type="text"
+              value={portsInput}
+              onChange={(e) => setPortsInput(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Generated commands */}
+        <div className="space-y-3">
+          {/* Individual commands (always available, one Copy button per command) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                {individualCommands.length > 1
+                  ? `Отдельные команды (${individualCommands.length})`
+                  : 'Команда для запуска'}
+              </span>
+            </div>
+
+            <div className="max-h-52 overflow-y-auto divide-y divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-950">
+              {individualCommands.map((cmd, idx) => {
+                const key = `row-${idx}`;
+                return (
+                  <div
+                    key={key}
+                    className="flex items-center justify-between gap-2 px-3 py-2 text-xs font-mono text-emerald-300"
+                  >
+                    <span className="truncate select-all">{cmd}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyText(cmd, key)}
+                      className="inline-flex items-center gap-1 shrink-0 rounded bg-slate-800 px-2.5 py-1 text-[11px] font-sans text-slate-200 hover:bg-indigo-600 hover:text-white cursor-pointer"
+                    >
+                      {copiedKey === key ? (
+                        <Check className="w-3 h-3" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                      {copiedKey === key ? 'Скопировано' : 'Скопировать'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Batch command (when multiple targets/ports) */}
+          {batchCommand && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Пакетная проверка (все сразу одной командой)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => copyText(batchCommand, 'batch')}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-500 cursor-pointer"
+                >
+                  {copiedKey === 'batch' ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedKey === 'batch' ? 'Скопировано!' : 'Скопировать всё'}
+                </button>
+              </div>
+              <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-950 p-3 text-xs font-mono text-sky-300 leading-relaxed select-all">
+                {batchCommand}
+              </pre>
+            </div>
+          )}
+
+          {note && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{note}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Footer actions */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+          {!rule.verified ? (
+            <button
+              type="button"
+              onClick={() => {
+                onMarkVerified(rule.id);
+                onClose();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-emerald-500 cursor-pointer"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              Доступ есть — поставить галочку
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+              <CheckCircle2 className="w-4 h-4" />
+              Уже отмечено как «Доступ есть»
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            Закрыть
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

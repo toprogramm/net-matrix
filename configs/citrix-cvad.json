@@ -1,0 +1,372 @@
+{
+  "id": "citrix-cvad-xenserver",
+  "name": "Citrix CVAD + XenServer",
+  "description": "Базовая матрица сетевой связности на основе citrix-ports.md (XenServer 8.4 + Citrix Virtual Apps and Desktops + исходящие апдейты/LAS). Замените VLAN, подсети и IP на реальные.",
+  "updatedAt": "2026-12-07T21:00:00.000Z",
+  "pools": [
+    {
+      "id": "pool-xenserver",
+      "name": "Хосты XenServer",
+      "vlan": "VLAN 110",
+      "subnet": "10.10.110.0/24",
+      "kind": "internal",
+      "description": "Пул гипервизоров XenServer (первый хост — пул-координатор)",
+      "hosts": [
+        { "id": "h-xs-1", "ip": "10.10.110.11", "hostname": "xs-node01.corp.local", "note": "Пул-координатор" },
+        { "id": "h-xs-2", "ip": "10.10.110.12", "hostname": "xs-node02.corp.local" }
+      ]
+    },
+    {
+      "id": "pool-citrix-infra",
+      "name": "Delivery Controller / StoreFront / Director / License",
+      "vlan": "VLAN 120",
+      "subnet": "10.10.120.0/24",
+      "kind": "internal",
+      "description": "Управляющие серверы Citrix (на пилоте часть ролей может быть совмещена)",
+      "hosts": [
+        { "id": "h-ddc-1", "ip": "10.10.120.10", "hostname": "ctx-ddc01.corp.local", "note": "Delivery Controller + Director + License" },
+        { "id": "h-sf-1", "ip": "10.10.120.11", "hostname": "ctx-sf01.corp.local", "note": "StoreFront" }
+      ]
+    },
+    {
+      "id": "pool-vda",
+      "name": "ВМ пользователей (VDA)",
+      "vlan": "VLAN 130",
+      "subnet": "10.10.130.0/24",
+      "kind": "internal",
+      "description": "Виртуальные рабочие столы и серверы приложений с Citrix VDA",
+      "hosts": [
+        { "id": "h-vda-1", "ip": "10.10.130.20", "hostname": "vda-win11-01.corp.local" },
+        { "id": "h-vda-2", "ip": "10.10.130.21", "hostname": "vda-win11-02.corp.local" }
+      ]
+    },
+    {
+      "id": "pool-ad",
+      "name": "Контроллеры домена AD (DNS / NTP / GC)",
+      "vlan": "VLAN 100",
+      "subnet": "10.10.100.0/24",
+      "kind": "internal",
+      "description": "Active Directory, DNS, NTP, Global Catalog",
+      "hosts": [
+        { "id": "h-dc-1", "ip": "10.10.100.10", "hostname": "dc01.corp.local" },
+        { "id": "h-dc-2", "ip": "10.10.100.11", "hostname": "dc02.corp.local" }
+      ]
+    },
+    {
+      "id": "pool-storage",
+      "name": "СХД (iSCSI / NFS / SMB)",
+      "vlan": "VLAN 115",
+      "subnet": "10.10.115.0/24",
+      "kind": "internal",
+      "description": "Хранилище ВМ и ISO-библиотеки",
+      "hosts": [
+        { "id": "h-san-1", "ip": "10.10.115.10", "hostname": "san01.corp.local" }
+      ]
+    },
+    {
+      "id": "pool-sql",
+      "name": "MS SQL Server",
+      "vlan": "VLAN 125",
+      "subnet": "10.10.125.0/24",
+      "kind": "internal",
+      "description": "БД Citrix (только если SQL на отдельной ВМ)",
+      "hosts": [
+        { "id": "h-sql-1", "ip": "10.10.125.10", "hostname": "sql01.corp.local" }
+      ]
+    },
+    {
+      "id": "pool-admins",
+      "name": "Рабочие станции админов (XenCenter / Web Studio)",
+      "vlan": "VLAN 200",
+      "subnet": "10.20.200.0/24",
+      "kind": "client",
+      "description": "АРМ администраторов",
+      "hosts": [
+        { "id": "h-adm-1", "ip": "10.20.200.15", "hostname": "adm-pc01.corp.local" }
+      ]
+    },
+    {
+      "id": "pool-users",
+      "name": "Рабочие станции пользователей (Workspace App)",
+      "vlan": "VLAN 210",
+      "subnet": "10.20.210.0/23",
+      "kind": "client",
+      "description": "Клиентские машины пользователей",
+      "hosts": []
+    },
+    {
+      "id": "pool-internet",
+      "name": "Интернет (Обновления / Citrix LAS)",
+      "vlan": "EXT",
+      "subnet": "0.0.0.0/0 (FQDN)",
+      "kind": "external",
+      "description": "Исходящий доступ для обновлений XenServer и активации LAS",
+      "hosts": [
+        { "id": "h-ext-1", "ip": "repo.ops.xenserver.com", "note": "Обновления XenServer" },
+        { "id": "h-ext-2", "ip": "las.cloud.com", "note": "Citrix License Activation Service" }
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "id": "r-xs-1",
+      "group": "XenServer",
+      "source": { "poolId": "pool-xenserver" },
+      "destination": { "poolId": "pool-xenserver" },
+      "protocol": "TCP",
+      "ports": "80, 443",
+      "purpose": "Обмен внутри пула через management API",
+      "done": true,
+      "verified": true,
+      "comment": "Внутри одного VLAN"
+    },
+    {
+      "id": "r-xs-2",
+      "group": "XenServer",
+      "source": { "poolId": "pool-xenserver" },
+      "destination": { "poolId": "pool-xenserver" },
+      "protocol": "UDP",
+      "ports": "694",
+      "purpose": "Heartbeat высокой доступности (HA), если включена",
+      "done": true,
+      "verified": false
+    },
+    {
+      "id": "r-xs-3",
+      "group": "XenServer",
+      "source": { "poolId": "pool-admins" },
+      "destination": { "poolId": "pool-xenserver" },
+      "protocol": "TCP",
+      "ports": "443, 22",
+      "purpose": "XenCenter: управление гипервизорами, SSH",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-xs-4",
+      "group": "XenServer",
+      "source": { "poolId": "pool-admins" },
+      "destination": { "poolId": "pool-vda" },
+      "protocol": "TCP",
+      "ports": "3389, 5900",
+      "purpose": "Консоль Windows (RDP) / Linux (VNC)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-xs-5",
+      "group": "XenServer",
+      "source": { "poolId": "pool-citrix-infra", "customAddress": "10.10.120.10" },
+      "destination": { "poolId": "pool-xenserver", "customAddress": "10.10.110.11" },
+      "protocol": "TCP",
+      "ports": "443, 80",
+      "purpose": "Delivery Controller -> Пул-координатор XenServer (MCS, управление ВМ)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-xs-6",
+      "group": "XenServer",
+      "source": { "poolId": "pool-xenserver" },
+      "destination": { "poolId": "pool-citrix-infra", "customAddress": "10.10.120.10" },
+      "protocol": "TCP",
+      "ports": "27000, 7279, 8083",
+      "purpose": "Подключение хостов XenServer к License Server (Premium)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-xs-7",
+      "group": "XenServer",
+      "source": { "poolId": "pool-xenserver" },
+      "destination": { "poolId": "pool-ad" },
+      "protocol": "TCP+UDP",
+      "ports": "53, 123",
+      "purpose": "DNS и NTP для хостов XenServer",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-xs-8",
+      "group": "XenServer",
+      "source": { "poolId": "pool-xenserver" },
+      "destination": { "poolId": "pool-storage" },
+      "protocol": "TCP+UDP",
+      "ports": "3260, 2049, 111, 139, 445",
+      "purpose": "СХД: iSCSI (3260), NFS (2049, 111), SMB ISO-библиотека (139, 445)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-xs-9",
+      "group": "XenServer",
+      "source": { "poolId": "pool-xenserver" },
+      "destination": { "poolId": "pool-ad" },
+      "protocol": "TCP+UDP",
+      "ports": "53, 88, 123, 135, 137, 139, 389, 445, 464, 636, 3268, 49152-65535",
+      "purpose": "Вход в XenCenter под учётными записями AD (опционально)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-cvad-1",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-users" },
+      "destination": { "poolId": "pool-citrix-infra", "customAddress": "10.10.120.11" },
+      "protocol": "TCP",
+      "ports": "443, 80",
+      "purpose": "Workspace App / браузер -> StoreFront (вход и список ресурсов)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-cvad-2",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-users" },
+      "destination": { "poolId": "pool-vda" },
+      "protocol": "TCP+UDP",
+      "ports": "1494, 2598",
+      "purpose": "HDX (ICA), EDT по UDP, Session Reliability",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-cvad-3",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-users" },
+      "destination": { "poolId": "pool-vda" },
+      "protocol": "UDP",
+      "ports": "16500-16509",
+      "purpose": "UDP-аудио (если включено политикой)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-cvad-4",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-citrix-infra", "customAddress": "10.10.120.11" },
+      "destination": { "poolId": "pool-citrix-infra", "customAddress": "10.10.120.10" },
+      "protocol": "TCP",
+      "ports": "80, 443",
+      "purpose": "StoreFront -> Delivery Controller (XML-брокеринг, STA)",
+      "done": true,
+      "verified": false
+    },
+    {
+      "id": "r-cvad-5",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-vda" },
+      "destination": { "poolId": "pool-citrix-infra", "customAddress": "10.10.120.10" },
+      "protocol": "TCP",
+      "ports": "80",
+      "purpose": "Регистрация VDA на Delivery Controller",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-cvad-6",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-citrix-infra", "customAddress": "10.10.120.10" },
+      "destination": { "poolId": "pool-vda" },
+      "protocol": "TCP",
+      "ports": "80",
+      "purpose": "Delivery Controller -> VDA (брокеринг)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-cvad-7",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-vda" },
+      "destination": { "poolId": "pool-ad" },
+      "protocol": "TCP",
+      "ports": "3268",
+      "purpose": "VDA -> Global Catalog (регистрация VDA)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-cvad-8",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-citrix-infra", "customAddress": "10.10.120.10" },
+      "destination": { "poolId": "pool-sql" },
+      "protocol": "TCP+UDP",
+      "ports": "1433, 1434",
+      "purpose": "Delivery Controller -> MS SQL Server (если SQL на отдельной ВМ)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-cvad-9",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-citrix-infra", "customAddress": "10.10.120.10" },
+      "destination": { "poolId": "pool-vda" },
+      "protocol": "TCP",
+      "ports": "5985, 135, 3389",
+      "purpose": "Director -> VDA (WinRM данные сессий, Remote Assistance)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-cvad-10",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-admins" },
+      "destination": { "poolId": "pool-citrix-infra" },
+      "protocol": "TCP",
+      "ports": "443, 80, 8082-8083",
+      "purpose": "Администраторы -> Web Studio, Director, License Server",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-cvad-11",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-citrix-infra" },
+      "destination": { "poolId": "pool-ad" },
+      "protocol": "TCP+UDP",
+      "ports": "53, 88, 389, 636, 445, 464, 3268, 49152-65535",
+      "purpose": "Стандартные порты AD для серверов Citrix",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-cvad-12",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-vda" },
+      "destination": { "poolId": "pool-ad" },
+      "protocol": "TCP+UDP",
+      "ports": "53, 88, 389, 636, 445, 464, 3268, 49152-65535",
+      "purpose": "Стандартные порты AD для ВМ VDA",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-ext-1",
+      "group": "Интернет / Апдейты",
+      "source": { "poolId": "pool-xenserver", "customAddress": "10.10.110.11" },
+      "destination": {
+        "poolId": "pool-internet",
+        "customAddress": "repo.ops.xenserver.com, repo-src.ops.xenserver.com, telemetry.ops.xenserver.com"
+      },
+      "protocol": "TCP",
+      "ports": "443",
+      "purpose": "Обновления и телеметрия пул-координатора XenServer (или Proxy/NAT)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "r-ext-2",
+      "group": "Интернет / Апдейты",
+      "source": { "poolId": "pool-citrix-infra", "customAddress": "10.10.120.10" },
+      "destination": {
+        "poolId": "pool-internet",
+        "customAddress": "las.cloud.com, trust.citrixnetworkapi.net, *.citrixworkspacesapi.net, cis.citrix.com"
+      },
+      "protocol": "TCP",
+      "ports": "443, 80",
+      "purpose": "Регистрация и продление лицензий Citrix LAS (скользящее окно 30 дней)",
+      "done": false,
+      "verified": false
+    }
+  ]
+}

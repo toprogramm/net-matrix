@@ -1,0 +1,666 @@
+{
+  "id": "citrix-test-env",
+  "name": "Citrix CVAD + XenServer",
+  "description": "Матрица сетевой связности Citrix CVAD и XenServer",
+  "updatedAt": "2026-12-07T22:55:00.000Z",
+  "pools": [
+    {
+      "id": "pool-xenserver",
+      "name": "XenServer",
+      "vlan": "VLAN-TECH",
+      "subnet": "10.10.10.0/24",
+      "kind": "internal",
+      "hosts": [
+        {
+          "id": "h-xs-1",
+          "ip": "10.10.10.11",
+          "hostname": "xs-01.corp.local",
+          "note": "Пул-координатор"
+        },
+        {
+          "id": "h-xs-2",
+          "ip": "10.10.10.12",
+          "hostname": "xs-02.corp.local"
+        }
+      ]
+    },
+    {
+      "id": "pool-storefront",
+      "name": "StoreFront",
+      "vlan": "VLAN-SRV-TEST",
+      "subnet": "10.10.20.0/24",
+      "kind": "internal",
+      "hosts": [
+        {
+          "id": "h-sf-1",
+          "ip": "10.10.20.21",
+          "hostname": "ctx-sf01.corp.local"
+        },
+        {
+          "id": "h-sf-2",
+          "ip": "10.10.20.22",
+          "hostname": "ctx-sf02.corp.local"
+        }
+      ]
+    },
+    {
+      "id": "pool-ddc",
+      "name": "Delivery Controller",
+      "vlan": "VLAN-SRV-TEST",
+      "subnet": "10.10.20.0/24",
+      "kind": "internal",
+      "description": "DDC, License, Web Studio, Director; MS SQL на ddc01",
+      "hosts": [
+        {
+          "id": "h-ddc-1",
+          "ip": "10.10.20.11",
+          "hostname": "ctx-ddc01.corp.local",
+          "note": "SQL"
+        },
+        {
+          "id": "h-ddc-2",
+          "ip": "10.10.20.12",
+          "hostname": "ctx-ddc02.corp.local"
+        }
+      ]
+    },
+    {
+      "id": "pool-vdi-1",
+      "name": "VDI 1",
+      "vlan": "VLAN-VDI-1",
+      "subnet": "10.10.31.0/24",
+      "kind": "internal",
+      "description": "DHCP",
+      "hosts": []
+    },
+    {
+      "id": "pool-vdi-2",
+      "name": "VDI 2",
+      "vlan": "VLAN-VDI-2",
+      "subnet": "10.10.32.0/24",
+      "kind": "internal",
+      "description": "DHCP",
+      "hosts": []
+    },
+    {
+      "id": "pool-ad",
+      "name": "Active Directory",
+      "vlan": "VLAN-AD",
+      "subnet": "10.10.100.0/24",
+      "kind": "internal",
+      "description": "AD, DNS, NTP, Global Catalog",
+      "hosts": [
+        {
+          "id": "h-dc-1",
+          "ip": "10.10.100.10",
+          "hostname": "dc01.corp.local"
+        },
+        {
+          "id": "h-dc-2",
+          "ip": "10.10.100.11",
+          "hostname": "dc02.corp.local"
+        }
+      ]
+    },
+    {
+      "id": "pool-storage",
+      "name": "СХД",
+      "vlan": "VLAN-SAN",
+      "subnet": "10.10.15.0/24",
+      "kind": "internal",
+      "hosts": []
+    },
+    {
+      "id": "pool-admins",
+      "name": "АРМ админов",
+      "vlan": "VLAN-ADM",
+      "subnet": "10.20.200.0/24",
+      "kind": "client",
+      "hosts": [
+        {
+          "id": "h-adm-1",
+          "ip": "10.20.200.10",
+          "hostname": "adm-pc01.corp.local"
+        }
+      ]
+    },
+    {
+      "id": "pool-users",
+      "name": "АРМ пользователей",
+      "vlan": "VLAN-USERS",
+      "subnet": "10.20.210.0/23",
+      "kind": "client",
+      "hosts": []
+    },
+    {
+      "id": "pool-internet",
+      "name": "Интернет",
+      "vlan": "EXT",
+      "subnet": "0.0.0.0/0",
+      "kind": "external",
+      "hosts": []
+    }
+  ],
+  "rules": [
+    {
+      "id": "xs-1",
+      "group": "XenServer",
+      "source": { "poolId": "pool-xenserver", "scope": "hosts" },
+      "destination": { "poolId": "pool-xenserver", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "80, 443",
+      "purpose": "Management API внутри пула",
+      "done": true,
+      "verified": false
+    },
+    {
+      "id": "xs-2",
+      "group": "XenServer",
+      "source": { "poolId": "pool-xenserver", "scope": "hosts" },
+      "destination": { "poolId": "pool-xenserver", "scope": "hosts" },
+      "protocol": "UDP",
+      "ports": "694",
+      "purpose": "HA heartbeat",
+      "done": true,
+      "verified": false
+    },
+    {
+      "id": "xs-3",
+      "group": "XenServer",
+      "source": { "poolId": "pool-admins", "scope": "subnet" },
+      "destination": { "poolId": "pool-xenserver", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "443, 22",
+      "purpose": "XenCenter, SSH",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "xs-4a",
+      "group": "XenServer",
+      "source": { "poolId": "pool-admins", "scope": "subnet" },
+      "destination": { "poolId": "pool-vdi-1", "scope": "subnet" },
+      "protocol": "TCP",
+      "ports": "3389, 5900",
+      "purpose": "Консоль ВМ (RDP / VNC)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "xs-4b",
+      "group": "XenServer",
+      "source": { "poolId": "pool-admins", "scope": "subnet" },
+      "destination": { "poolId": "pool-vdi-2", "scope": "subnet" },
+      "protocol": "TCP",
+      "ports": "3389, 5900",
+      "purpose": "Консоль ВМ (RDP / VNC)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "xs-5",
+      "group": "XenServer",
+      "source": { "poolId": "pool-ddc", "scope": "hosts" },
+      "destination": { "poolId": "pool-xenserver", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "443, 80",
+      "purpose": "Подключение к гипервизору, MCS",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "xs-6",
+      "group": "XenServer",
+      "source": { "poolId": "pool-xenserver", "scope": "hosts" },
+      "destination": { "poolId": "pool-ddc", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "27000, 7279, 8083",
+      "purpose": "License Server (Premium)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "xs-7",
+      "group": "XenServer",
+      "source": { "poolId": "pool-xenserver", "scope": "hosts" },
+      "destination": { "poolId": "pool-ad", "scope": "hosts" },
+      "protocol": "TCP+UDP",
+      "ports": "53, 123",
+      "purpose": "DNS, NTP",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "xs-8",
+      "group": "XenServer",
+      "source": { "poolId": "pool-xenserver", "scope": "hosts" },
+      "destination": { "poolId": "pool-storage", "scope": "subnet" },
+      "protocol": "TCP+UDP",
+      "ports": "3260, 2049, 111, 139, 445",
+      "purpose": "iSCSI, NFS, SMB ISO",
+      "done": false,
+      "verified": false,
+      "ignored": true
+    },
+    {
+      "id": "xs-9-tcp",
+      "group": "XenServer",
+      "source": { "poolId": "pool-xenserver", "scope": "hosts" },
+      "destination": { "poolId": "pool-ad", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "135, 139, 445, 636, 3268, 49152-65535",
+      "purpose": "Вход в XenCenter под AD (RPC, SMB, LDAPS, GC)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "xs-9-udp",
+      "group": "XenServer",
+      "source": { "poolId": "pool-xenserver", "scope": "hosts" },
+      "destination": { "poolId": "pool-ad", "scope": "hosts" },
+      "protocol": "TCP+UDP",
+      "ports": "53, 88, 123, 137, 389, 464",
+      "purpose": "Вход в XenCenter под AD (DNS, Kerberos, NTP, LDAP)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-1",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-users", "scope": "subnet" },
+      "destination": { "poolId": "pool-storefront", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "443, 80",
+      "purpose": "Workspace App / браузер -> StoreFront",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-2a",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-users", "scope": "subnet" },
+      "destination": { "poolId": "pool-vdi-1", "scope": "subnet" },
+      "protocol": "TCP+UDP",
+      "ports": "1494, 2598",
+      "purpose": "HDX (ICA), EDT, Session Reliability",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-2b",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-users", "scope": "subnet" },
+      "destination": { "poolId": "pool-vdi-2", "scope": "subnet" },
+      "protocol": "TCP+UDP",
+      "ports": "1494, 2598",
+      "purpose": "HDX (ICA), EDT, Session Reliability",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-3a",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-users", "scope": "subnet" },
+      "destination": { "poolId": "pool-vdi-1", "scope": "subnet" },
+      "protocol": "UDP",
+      "ports": "16500-16509",
+      "purpose": "UDP-аудио",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-3b",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-users", "scope": "subnet" },
+      "destination": { "poolId": "pool-vdi-2", "scope": "subnet" },
+      "protocol": "UDP",
+      "ports": "16500-16509",
+      "purpose": "UDP-аудио",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-4",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-storefront", "scope": "hosts" },
+      "destination": { "poolId": "pool-ddc", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "80, 443",
+      "purpose": "XML-брокеринг, STA",
+      "done": true,
+      "verified": false
+    },
+    {
+      "id": "cvad-4-sync",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-storefront", "scope": "hosts" },
+      "destination": { "poolId": "pool-storefront", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "80, 443, 808",
+      "purpose": "Репликация StoreFront",
+      "done": true,
+      "verified": false
+    },
+    {
+      "id": "cvad-5a",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-vdi-1", "scope": "subnet" },
+      "destination": { "poolId": "pool-ddc", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "80",
+      "purpose": "Регистрация VDA",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-5b",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-vdi-2", "scope": "subnet" },
+      "destination": { "poolId": "pool-ddc", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "80",
+      "purpose": "Регистрация VDA",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-6a",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-ddc", "scope": "hosts" },
+      "destination": { "poolId": "pool-vdi-1", "scope": "subnet" },
+      "protocol": "TCP",
+      "ports": "80",
+      "purpose": "Брокеринг",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-6b",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-ddc", "scope": "hosts" },
+      "destination": { "poolId": "pool-vdi-2", "scope": "subnet" },
+      "protocol": "TCP",
+      "ports": "80",
+      "purpose": "Брокеринг",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-7a",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-vdi-1", "scope": "subnet" },
+      "destination": { "poolId": "pool-ad", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "3268",
+      "purpose": "Global Catalog (регистрация VDA)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-7b",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-vdi-2", "scope": "subnet" },
+      "destination": { "poolId": "pool-ad", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "3268",
+      "purpose": "Global Catalog (регистрация VDA)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-8",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-ddc", "scope": "hosts" },
+      "destination": { "poolId": "pool-ddc", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "27000, 7279, 8083",
+      "purpose": "License Server",
+      "done": true,
+      "verified": false
+    },
+    {
+      "id": "cvad-9",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-ddc", "scope": "custom", "customAddress": "10.10.20.12" },
+      "destination": { "poolId": "pool-ddc", "scope": "custom", "customAddress": "10.10.20.11" },
+      "protocol": "TCP+UDP",
+      "ports": "1433, 1434",
+      "purpose": "MS SQL Server (на ddc01)",
+      "done": true,
+      "verified": false
+    },
+    {
+      "id": "cvad-10",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-ddc", "scope": "hosts" },
+      "destination": { "poolId": "pool-ddc", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "80, 443",
+      "purpose": "Director -> Delivery Controller",
+      "done": true,
+      "verified": false
+    },
+    {
+      "id": "cvad-11a",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-ddc", "scope": "hosts" },
+      "destination": { "poolId": "pool-vdi-1", "scope": "subnet" },
+      "protocol": "TCP",
+      "ports": "5985, 135, 3389",
+      "purpose": "Director (WinRM, Remote Assistance)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-11b",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-ddc", "scope": "hosts" },
+      "destination": { "poolId": "pool-vdi-2", "scope": "subnet" },
+      "protocol": "TCP",
+      "ports": "5985, 135, 3389",
+      "purpose": "Director (WinRM, Remote Assistance)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-12",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-admins", "scope": "subnet" },
+      "destination": { "poolId": "pool-ddc", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "443, 80, 8082-8083",
+      "purpose": "Web Studio, Director, License Server",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-12-sf",
+      "group": "Citrix CVAD",
+      "source": { "poolId": "pool-admins", "scope": "subnet" },
+      "destination": { "poolId": "pool-storefront", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "443, 80, 3389",
+      "purpose": "Управление StoreFront",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-13-ddc-tcp",
+      "group": "AD",
+      "source": { "poolId": "pool-ddc", "scope": "hosts" },
+      "destination": { "poolId": "pool-ad", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "135, 445, 636, 3268, 49152-65535",
+      "purpose": "AD (RPC, SMB, LDAPS, GC)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-13-ddc-udp",
+      "group": "AD",
+      "source": { "poolId": "pool-ddc", "scope": "hosts" },
+      "destination": { "poolId": "pool-ad", "scope": "hosts" },
+      "protocol": "TCP+UDP",
+      "ports": "53, 88, 389, 464",
+      "purpose": "AD (DNS, Kerberos, LDAP)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-13-sf-tcp",
+      "group": "AD",
+      "source": { "poolId": "pool-storefront", "scope": "hosts" },
+      "destination": { "poolId": "pool-ad", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "135, 445, 636, 3268, 49152-65535",
+      "purpose": "AD (RPC, SMB, LDAPS, GC)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-13-sf-udp",
+      "group": "AD",
+      "source": { "poolId": "pool-storefront", "scope": "hosts" },
+      "destination": { "poolId": "pool-ad", "scope": "hosts" },
+      "protocol": "TCP+UDP",
+      "ports": "53, 88, 389, 464",
+      "purpose": "AD (DNS, Kerberos, LDAP)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-13-vdi1-tcp",
+      "group": "AD",
+      "source": { "poolId": "pool-vdi-1", "scope": "subnet" },
+      "destination": { "poolId": "pool-ad", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "135, 445, 636, 3268, 49152-65535",
+      "purpose": "AD (RPC, SMB, LDAPS, GC)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-13-vdi1-udp",
+      "group": "AD",
+      "source": { "poolId": "pool-vdi-1", "scope": "subnet" },
+      "destination": { "poolId": "pool-ad", "scope": "hosts" },
+      "protocol": "TCP+UDP",
+      "ports": "53, 88, 389, 464",
+      "purpose": "AD (DNS, Kerberos, LDAP)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-13-vdi2-tcp",
+      "group": "AD",
+      "source": { "poolId": "pool-vdi-2", "scope": "subnet" },
+      "destination": { "poolId": "pool-ad", "scope": "hosts" },
+      "protocol": "TCP",
+      "ports": "135, 445, 636, 3268, 49152-65535",
+      "purpose": "AD (RPC, SMB, LDAPS, GC)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "cvad-13-vdi2-udp",
+      "group": "AD",
+      "source": { "poolId": "pool-vdi-2", "scope": "subnet" },
+      "destination": { "poolId": "pool-ad", "scope": "hosts" },
+      "protocol": "TCP+UDP",
+      "ports": "53, 88, 389, 464",
+      "purpose": "AD (DNS, Kerberos, LDAP)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "ext-1",
+      "group": "Интернет",
+      "source": { "poolId": "pool-xenserver", "scope": "custom", "customAddress": "10.10.10.11" },
+      "destination": {
+        "poolId": "pool-internet",
+        "scope": "custom",
+        "customAddress": "repo.ops.xenserver.com, repo-src.ops.xenserver.com, telemetry.ops.xenserver.com"
+      },
+      "protocol": "TCP",
+      "ports": "443",
+      "purpose": "Обновления и телеметрия XenServer",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "ext-2",
+      "group": "Интернет",
+      "source": { "poolId": "pool-admins", "scope": "subnet" },
+      "destination": {
+        "poolId": "pool-internet",
+        "scope": "custom",
+        "customAddress": "updates.ops.xenserver.com"
+      },
+      "protocol": "TCP",
+      "ports": "443",
+      "purpose": "Обновления XenCenter",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "ext-3a",
+      "group": "Интернет",
+      "source": { "poolId": "pool-vdi-1", "scope": "subnet" },
+      "destination": {
+        "poolId": "pool-internet",
+        "scope": "custom",
+        "customAddress": "pvupdates.vmd.citrix.com, downloadns.citrix.com.edgesuite.net"
+      },
+      "protocol": "TCP",
+      "ports": "443",
+      "purpose": "Обновления VM Tools",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "ext-3b",
+      "group": "Интернет",
+      "source": { "poolId": "pool-vdi-2", "scope": "subnet" },
+      "destination": {
+        "poolId": "pool-internet",
+        "scope": "custom",
+        "customAddress": "pvupdates.vmd.citrix.com, downloadns.citrix.com.edgesuite.net"
+      },
+      "protocol": "TCP",
+      "ports": "443",
+      "purpose": "Обновления VM Tools",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "ext-4",
+      "group": "Интернет",
+      "source": { "poolId": "pool-ddc", "scope": "hosts" },
+      "destination": {
+        "poolId": "pool-internet",
+        "scope": "custom",
+        "customAddress": "las.cloud.com, trust.citrixnetworkapi.net, trust.citrixworkspacesapi.net, customers.citrixworkspacesapi.net, core.citrixworkspacesapi.net, cis.citrix.com, api.analytics*.cloud.com, *.servicebus.windows.net"
+      },
+      "protocol": "TCP",
+      "ports": "443",
+      "purpose": "Citrix LAS (активация лицензий)",
+      "done": false,
+      "verified": false
+    },
+    {
+      "id": "ext-5",
+      "group": "Интернет",
+      "source": { "poolId": "pool-ddc", "scope": "hosts" },
+      "destination": {
+        "poolId": "pool-internet",
+        "scope": "custom",
+        "customAddress": "ocsp.digicert.com"
+      },
+      "protocol": "TCP",
+      "ports": "80",
+      "purpose": "OCSP DigiCert (для LAS)",
+      "done": false,
+      "verified": false
+    }
+  ]
+}

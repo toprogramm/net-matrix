@@ -1,0 +1,382 @@
+import React, { useState } from 'react';
+import { Plus, Trash2, Pencil, Server, Monitor, Globe, Check, X } from 'lucide-react';
+import { DevicePool, HostItem, PoolKind } from '../types';
+
+interface PoolsViewProps {
+  pools: DevicePool[];
+  onChange: (pools: DevicePool[]) => void;
+}
+
+const KIND_META: Record<PoolKind, { label: string; badge: string; icon: React.ReactNode }> = {
+  internal: {
+    label: 'Серверы / Инфра',
+    badge: 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800/70',
+    icon: <Server className="w-3.5 h-3.5" />,
+  },
+  client: {
+    label: 'Клиенты / АРМ',
+    badge: 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/70',
+    icon: <Monitor className="w-3.5 h-3.5" />,
+  },
+  external: {
+    label: 'Внешний / Интернет',
+    badge: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70',
+    icon: <Globe className="w-3.5 h-3.5" />,
+  },
+};
+
+export function PoolsView({ pools, onChange }: PoolsViewProps) {
+  const [editingPool, setEditingPool] = useState<DevicePool | null>(null);
+  const [isNewPool, setIsNewPool] = useState(false);
+  const [hostDrafts, setHostDrafts] = useState<Record<string, { ip: string; hostname: string; note: string }>>({});
+
+  const openNewPool = () => {
+    setIsNewPool(true);
+    setEditingPool({
+      id: `pool-${Date.now()}`,
+      name: '',
+      vlan: '',
+      subnet: '',
+      kind: 'internal',
+      description: '',
+      hosts: [],
+    });
+  };
+
+  const savePool = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPool || !editingPool.name.trim()) return;
+    if (isNewPool) {
+      onChange([...pools, editingPool]);
+    } else {
+      onChange(pools.map((p) => (p.id === editingPool.id ? editingPool : p)));
+    }
+    setEditingPool(null);
+    setIsNewPool(false);
+  };
+
+  const deletePool = (id: string) => {
+    if (!confirm('Удалить этот пул устройств? Правила, ссылающиеся на него, потеряют привязку.')) return;
+    onChange(pools.filter((p) => p.id !== id));
+  };
+
+  const addHost = (poolId: string) => {
+    const draft = hostDrafts[poolId];
+    if (!draft || !draft.ip.trim()) return;
+    const newHost: HostItem = {
+      id: `h-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      ip: draft.ip.trim(),
+      hostname: draft.hostname.trim() || undefined,
+      note: draft.note.trim() || undefined,
+    };
+    onChange(
+      pools.map((p) => (p.id === poolId ? { ...p, hosts: [...p.hosts, newHost] } : p))
+    );
+    setHostDrafts((prev) => ({ ...prev, [poolId]: { ip: '', hostname: '', note: '' } }));
+  };
+
+  const removeHost = (poolId: string, hostId: string) => {
+    onChange(
+      pools.map((p) =>
+        p.id === poolId ? { ...p, hosts: p.hosts.filter((h) => h.id !== hostId) } : p
+      )
+    );
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Пулы устройств и адресное пространство</h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Укажите VLAN, подсети и конкретные хосты (IP / hostname) — они автоматически подтянутся в матрицу связности.
+          </p>
+        </div>
+        <button
+          onClick={openNewPool}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-500 cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          Добавить пул
+        </button>
+      </div>
+
+      {pools.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-10 text-center text-slate-500 dark:text-slate-400">
+          Пока нет ни одного пула. Нажмите «Добавить пул», чтобы задать VLAN и подсети.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {pools.map((pool) => {
+            const meta = KIND_META[pool.kind] || KIND_META.internal;
+            const draft = hostDrafts[pool.id] || { ip: '', hostname: '', note: '' };
+
+            return (
+              <div
+                key={pool.id}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs flex flex-col justify-between"
+              >
+                <div className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-semibold text-slate-900 dark:text-slate-100">{pool.name}</h3>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${meta.badge}`}
+                        >
+                          {meta.icon}
+                          {meta.label}
+                        </span>
+                      </div>
+                      {pool.description && (
+                        <p className="text-xs text-slate-500 dark:text-slate-400">{pool.description}</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        onClick={() => {
+                          setIsNewPool(false);
+                          setEditingPool({ ...pool });
+                        }}
+                        title="Редактировать пул"
+                        className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => deletePool(pool.id)}
+                        title="Удалить пул"
+                        className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 text-xs">
+                    <span className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-2.5 py-1 font-medium text-slate-700 dark:text-slate-300">
+                      VLAN: <span className="ml-1 font-mono font-semibold text-slate-900 dark:text-slate-100">{pool.vlan || '—'}</span>
+                    </span>
+                    <span className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-2.5 py-1 font-medium text-slate-700 dark:text-slate-300">
+                      Подсеть: <span className="ml-1 font-mono font-semibold text-slate-900 dark:text-slate-100">{pool.subnet || '—'}</span>
+                    </span>
+                  </div>
+
+                  {/* Hosts list */}
+                  <div className="pt-1">
+                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+                      Хосты ({pool.hosts.length})
+                    </div>
+                    {pool.hosts.length > 0 && (
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 mb-2">
+                        {pool.hosts.map((host) => (
+                          <div
+                            key={host.id}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
+                          >
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                              <span className="font-mono font-medium text-slate-900 dark:text-slate-100">{host.ip}</span>
+                              {host.hostname && (
+                                <span className="text-slate-600 dark:text-slate-300 truncate">{host.hostname}</span>
+                              )}
+                              {host.note && (
+                                <span className="text-slate-400 dark:text-slate-500 italic truncate">— {host.note}</span>
+                              )}
+                            </div>
+                            <button
+                              onClick={() => removeHost(pool.id, host.id)}
+                              className="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-0.5 cursor-pointer shrink-0"
+                              title="Удалить хост"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Quick add host */}
+                    <div className="grid grid-cols-12 gap-1.5">
+                      <input
+                        type="text"
+                        placeholder="IP или FQDN"
+                        value={draft.ip}
+                        onChange={(e) =>
+                          setHostDrafts((prev) => ({
+                            ...prev,
+                            [pool.id]: { ...draft, ip: e.target.value },
+                          }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            addHost(pool.id);
+                          }
+                        }}
+                        className="col-span-4 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Hostname (опц.)"
+                        value={draft.hostname}
+                        onChange={(e) =>
+                          setHostDrafts((prev) => ({
+                            ...prev,
+                            [pool.id]: { ...draft, hostname: e.target.value },
+                          }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            addHost(pool.id);
+                          }
+                        }}
+                        className="col-span-4 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Заметка"
+                        value={draft.note}
+                        onChange={(e) =>
+                          setHostDrafts((prev) => ({
+                            ...prev,
+                            [pool.id]: { ...draft, note: e.target.value },
+                          }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            addHost(pool.id);
+                          }
+                        }}
+                        className="col-span-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => addHost(pool.id)}
+                        disabled={!draft.ip.trim()}
+                        className="col-span-1 inline-flex items-center justify-center rounded-md bg-slate-800 dark:bg-indigo-600 text-white hover:bg-slate-700 dark:hover:bg-indigo-500 disabled:opacity-40 cursor-pointer"
+                        title="Добавить хост"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Modal for Create / Edit Pool */}
+      {editingPool && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+          <form
+            onSubmit={savePool}
+            className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                {isNewPool ? 'Новый пул устройств' : 'Редактировать пул'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingPool(null)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Название пула *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editingPool.name}
+                  onChange={(e) => setEditingPool({ ...editingPool, name: e.target.value })}
+                  placeholder="Например: Хосты XenServer"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">VLAN</label>
+                  <input
+                    type="text"
+                    value={editingPool.vlan}
+                    onChange={(e) => setEditingPool({ ...editingPool, vlan: e.target.value })}
+                    placeholder="VLAN 110"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Подсеть (CIDR)
+                  </label>
+                  <input
+                    type="text"
+                    value={editingPool.subnet}
+                    onChange={(e) => setEditingPool({ ...editingPool, subnet: e.target.value })}
+                    placeholder="10.10.110.0/24"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Тип пула</label>
+                <select
+                  value={editingPool.kind}
+                  onChange={(e) =>
+                    setEditingPool({ ...editingPool, kind: e.target.value as PoolKind })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="internal">Серверы / Инфраструктура</option>
+                  <option value="client">Рабочие станции / Клиенты</option>
+                  <option value="external">Внешний / Интернет</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Описание (опционально)
+                </label>
+                <input
+                  type="text"
+                  value={editingPool.description || ''}
+                  onChange={(e) => setEditingPool({ ...editingPool, description: e.target.value })}
+                  placeholder="Краткое пояснение назначения пула"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingPool(null)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                Сохранить
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

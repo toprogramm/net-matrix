@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/main.tsx","./src/types.ts","./src/vite-env.d.ts","./src/components/CheckModal.tsx","./src/components/ExportView.tsx","./src/components/MatrixView.tsx","./src/components/PoolsView.tsx","./src/data/citrixPreset.ts","./src/utils/checkCommands.ts","./src/utils/export.ts","./src/utils/fileAccess.ts"],"version":"5.9.3"}
