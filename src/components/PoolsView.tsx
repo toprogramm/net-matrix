@@ -1,7 +1,28 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, Pencil, Server, Monitor, Globe, Check, X } from 'lucide-react';
+import { Plus, Trash2, Pencil, Server, Monitor, Globe, Check, X, RefreshCw } from 'lucide-react';
 import { DevicePool, HostItem, PoolKind } from '../types';
 import { ConfirmModal } from './ConfirmModal';
+
+function isValidOctet(n: number): boolean {
+  return Number.isInteger(n) && n >= 0 && n <= 255;
+}
+
+function extractIpv4Prefix(subnet: string): string | null {
+  const m = subnet.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/\d{1,2})?$/);
+  if (!m) return null;
+  const [a, b, c, d] = m.slice(1, 5).map(Number);
+  if (!isValidOctet(a) || !isValidOctet(b) || !isValidOctet(c) || !isValidOctet(d)) return null;
+  if (a === 0 && b === 0 && c === 0) return null;
+  return `${a}.${b}.${c}`;
+}
+
+function parseIpv4Host(ip: string): { prefix: string; lastOctet: string } | null {
+  const m = ip.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return null;
+  const [a, b, c, d] = m.slice(1, 5).map(Number);
+  if (!isValidOctet(a) || !isValidOctet(b) || !isValidOctet(c) || !isValidOctet(d)) return null;
+  return { prefix: `${a}.${b}.${c}`, lastOctet: String(d) };
+}
 
 interface PoolsViewProps {
   pools: DevicePool[];
@@ -42,6 +63,7 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
     | { type: 'host'; pool: DevicePool; host: HostItem }
     | null
   >(null);
+  const [syncedPoolId, setSyncedPoolId] = useState<string | null>(null);
 
   const openNewPool = () => {
     setIsNewPool(true);
@@ -139,6 +161,32 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
     setEditingHost(null);
   };
 
+  const syncHostsToSubnet = (pool: DevicePool) => {
+    const prefix = extractIpv4Prefix(pool.subnet);
+    if (!prefix) return;
+    if (editingHost?.poolId === pool.id) {
+      setEditingHost(null);
+    }
+    onChange(
+      pools.map((p) =>
+        p.id === pool.id
+          ? {
+              ...p,
+              hosts: p.hosts.map((h) => {
+                const parsed = parseIpv4Host(h.ip);
+                if (!parsed) return h;
+                return { ...h, ip: `${prefix}.${parsed.lastOctet}` };
+              }),
+            }
+          : p
+      )
+    );
+    setSyncedPoolId(pool.id);
+    window.setTimeout(() => {
+      setSyncedPoolId((cur) => (cur === pool.id ? null : cur));
+    }, 1800);
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -166,6 +214,14 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
           {pools.map((pool) => {
             const meta = KIND_META[pool.kind] || KIND_META.internal;
             const draft = hostDrafts[pool.id] || { ip: '', hostname: '', note: '' };
+            const subnetPrefix = extractIpv4Prefix(pool.subnet);
+            const outdatedHostsCount = subnetPrefix
+              ? pool.hosts.filter((h) => {
+                  const parsed = parseIpv4Host(h.ip);
+                  return parsed !== null && parsed.prefix !== subnetPrefix;
+                }).length
+              : 0;
+            const justSynced = syncedPoolId === pool.id;
 
             return (
               <div
@@ -220,8 +276,41 @@ export function PoolsView({ pools, onChange }: PoolsViewProps) {
 
                   {/* Hosts list */}
                   <div className="pt-1">
-                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
-                      Хосты ({pool.hosts.length})
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                        Хосты ({pool.hosts.length})
+                      </span>
+                      {subnetPrefix && pool.hosts.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => syncHostsToSubnet(pool)}
+                          disabled={outdatedHostsCount === 0 && !justSynced}
+                          title={
+                            outdatedHostsCount > 0
+                              ? `Перенести IPv4-хосты в подсеть ${subnetPrefix}.x (последний октет сохранится)`
+                              : `Все IPv4-хосты уже в подсети ${subnetPrefix}.x`
+                          }
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer disabled:cursor-default ${
+                            justSynced
+                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
+                              : outdatedHostsCount > 0
+                              ? 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70 hover:bg-indigo-100 dark:hover:bg-indigo-900/60'
+                              : 'border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 opacity-70'
+                          }`}
+                        >
+                          {justSynced ? (
+                            <>
+                              <Check className="w-3 h-3" />
+                              Обновлено
+                            </>
+                          ) : (
+                            <>
+                              <RefreshCw className="w-3 h-3" />
+                              Обновить по подсети
+                            </>
+                          )}
+                        </button>
+                      )}
                     </div>
                     {pool.hosts.length > 0 && (
                       <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 mb-2">
