@@ -8,6 +8,7 @@ import {
   generateMarkdownReport,
   resolveEndpoint,
 } from '../utils/export';
+import { TokenList } from './TokenList';
 
 interface ExportViewProps {
   env: NetEnvironment;
@@ -158,16 +159,27 @@ export function ExportView({ env, onExportJson }: ExportViewProps) {
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {env.pools.map((pool) => (
-                  <tr key={pool.id}>
+                  <tr
+                    key={pool.id}
+                    className="transition-colors duration-100 hover:bg-indigo-100/80 dark:hover:bg-indigo-500/25 print:hover:bg-transparent"
+                  >
                     <td className="py-2 px-2.5 font-medium text-slate-900 dark:text-slate-100">{pool.name}</td>
-                    <td className="py-2 px-2.5 font-mono text-slate-700 dark:text-slate-300">{pool.vlan || '—'}</td>
-                    <td className="py-2 px-2.5 font-mono text-slate-700 dark:text-slate-300">{pool.subnet || '—'}</td>
+                    <td className="py-2 px-2.5 font-mono whitespace-nowrap text-slate-700 dark:text-slate-300">{pool.vlan || '—'}</td>
+                    <td className="py-2 px-2.5 font-mono whitespace-nowrap text-slate-700 dark:text-slate-300">{pool.subnet || '—'}</td>
                     <td className="py-2 px-2.5 text-slate-600 dark:text-slate-400">
-                      {pool.hosts.length > 0
-                        ? pool.hosts
-                            .map((h) => (h.hostname ? `${h.ip} (${h.hostname})` : h.ip))
-                            .join(', ')
-                        : '—'}
+                      {pool.hosts.length > 0 ? (
+                        <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          {pool.hosts.map((h, i) => (
+                            <span key={h.id} className="whitespace-nowrap">
+                              <span className="font-mono">{h.ip}</span>
+                              {h.hostname ? ` (${h.hostname})` : ''}
+                              {i < pool.hosts.length - 1 ? ',' : ''}
+                            </span>
+                          ))}
+                        </span>
+                      ) : (
+                        '—'
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -205,27 +217,36 @@ export function ExportView({ env, onExportJson }: ExportViewProps) {
                     const src = resolveEndpoint(rule.source, env.pools);
                     const dst = resolveEndpoint(rule.destination, env.pools);
                     return (
-                      <tr key={rule.id}>
-                        <td className="py-2 px-2 text-center font-mono text-slate-400 dark:text-slate-500">
+                      <tr
+                        key={rule.id}
+                        className="transition-colors duration-100 hover:bg-indigo-100/80 dark:hover:bg-indigo-500/25 print:hover:bg-transparent"
+                      >
+                        <td className="py-2 px-2 text-center font-mono whitespace-nowrap text-slate-400 dark:text-slate-500">
                           {idx + 1}
                         </td>
-                        <td className="py-2 px-2 text-slate-600 dark:text-slate-400">{rule.group || '—'}</td>
+                        <td className="py-2 px-2 whitespace-nowrap text-slate-600 dark:text-slate-400">{rule.group || '—'}</td>
                         <td className="py-2 px-2">
                           <div className="font-medium text-slate-900 dark:text-slate-100">{src.title}</div>
-                          <div className="font-mono text-slate-600 dark:text-slate-400">
-                            {src.vlan !== '—' ? `[${src.vlan}] ` : ''}
-                            {src.address}
+                          <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 font-mono text-slate-600 dark:text-slate-400">
+                            {src.vlan !== '—' && (
+                              <span className="whitespace-nowrap">[{src.vlan}]</span>
+                            )}
+                            <TokenList inline value={src.address} />
                           </div>
                         </td>
                         <td className="py-2 px-2">
                           <div className="font-medium text-slate-900 dark:text-slate-100">{dst.title}</div>
-                          <div className="font-mono text-slate-600 dark:text-slate-400 break-all">
-                            {dst.vlan !== '—' ? `[${dst.vlan}] ` : ''}
-                            {dst.address}
+                          <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 font-mono text-slate-600 dark:text-slate-400">
+                            {dst.vlan !== '—' && (
+                              <span className="whitespace-nowrap">[{dst.vlan}]</span>
+                            )}
+                            <TokenList inline value={dst.address} />
                           </div>
                         </td>
-                        <td className="py-2 px-2 font-semibold text-slate-800 dark:text-indigo-300">{rule.protocol}</td>
-                        <td className="py-2 px-2 font-mono text-slate-800 dark:text-slate-200">{rule.ports}</td>
+                        <td className="py-2 px-2 font-semibold whitespace-nowrap text-slate-800 dark:text-indigo-300">{rule.protocol}</td>
+                        <td className="py-2 px-2 font-mono text-slate-800 dark:text-slate-200">
+                          <TokenList value={rule.ports || '—'} />
+                        </td>
                         <td className="py-2 px-2 text-slate-700 dark:text-slate-300">{rule.purpose}</td>
                         <td className="py-2 px-2 text-center whitespace-nowrap text-slate-700 dark:text-slate-300">
                           {rule.ignored

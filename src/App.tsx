@@ -705,7 +705,7 @@ export default function App() {
     >
       {/* Top Header */}
       <header className="no-print sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur">
-        <div className="mx-auto max-w-7xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="mx-auto max-w-[1720px] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-xs">
               <Network className="w-5 h-5" />
@@ -846,7 +846,7 @@ export default function App() {
         </div>
 
         {/* Navigation Tabs + Progress */}
-        <div className="mx-auto max-w-7xl px-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800">
+        <div className="mx-auto max-w-[1720px] px-4 sm:px-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800">
           <nav className="flex gap-1 -mb-px">
             <TabButton
               active={activeTab === 'matrix'}
@@ -904,7 +904,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 space-y-4">
+      <main className="mx-auto w-full max-w-[1720px] flex-1 px-4 sm:px-6 py-5 space-y-4">
         {/* Save Target / File Location Bar */}
         <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 px-3.5 py-2 text-xs shadow-xs">
           <div className="flex flex-wrap items-center gap-2 min-w-0">

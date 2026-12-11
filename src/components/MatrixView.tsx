@@ -18,6 +18,7 @@ import { getEffectiveScope, resolveEndpoint } from '../utils/export';
 import { CheckModal } from './CheckModal';
 import { ConfirmModal } from './ConfirmModal';
 import { GroupSelect } from './GroupSelect';
+import { TokenList } from './TokenList';
 
 interface MatrixViewProps {
   pools: DevicePool[];
@@ -251,16 +252,16 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 text-xs font-semibold text-slate-600 dark:text-slate-300">
-              <th className="py-2.5 px-2.5 text-center w-10">#</th>
-              <th className="py-2.5 px-3">Источник (Откуда)</th>
+              <th className="py-2.5 px-2.5 text-center w-10 whitespace-nowrap">#</th>
+              <th className="py-2.5 px-3 min-w-[230px]">Источник (Откуда)</th>
               <th className="py-2.5 px-1 w-6"></th>
-              <th className="py-2.5 px-3">Назначение (Куда)</th>
-              <th className="py-2.5 px-3">Протокол / Порты</th>
-              <th className="py-2.5 px-3">Назначение / Комментарий</th>
-              <th className="py-2.5 px-2 text-center w-24">Исполнено</th>
-              <th className="py-2.5 px-2 text-center w-24">Доступ есть</th>
-              <th className="py-2.5 px-2 text-center w-20">Игнор</th>
-              <th className="py-2.5 px-2 w-28"></th>
+              <th className="py-2.5 px-3 min-w-[230px]">Назначение (Куда)</th>
+              <th className="py-2.5 px-3 min-w-[190px]">Протокол / Порты</th>
+              <th className="py-2.5 px-3 min-w-[260px]">Назначение / Комментарий</th>
+              <th className="py-2.5 px-2 text-center w-24 whitespace-nowrap">Исполнено</th>
+              <th className="py-2.5 px-2 text-center w-24 whitespace-nowrap">Доступ есть</th>
+              <th className="py-2.5 px-2 text-center w-20 whitespace-nowrap">Игнор</th>
+              <th className="py-2.5 px-2 w-28 whitespace-nowrap"></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
@@ -276,17 +277,18 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                 const src = resolveEndpoint(rule.source, pools);
                 const dst = resolveEndpoint(rule.destination, pools);
                 const rowBg = rule.ignored
-                  ? 'bg-rose-50/45 dark:bg-rose-950/20 hover:bg-rose-50/70 dark:hover:bg-rose-950/35 border-l-4 border-l-rose-500/80'
+                  ? 'bg-rose-50/50 dark:bg-rose-950/20 hover:bg-rose-200/80 dark:hover:bg-rose-500/30 border-l-4 border-l-rose-500/80'
                   : rule.done && rule.verified
-                  ? 'bg-emerald-50/35 dark:bg-emerald-950/25 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/40'
+                  ? 'bg-emerald-50/45 dark:bg-emerald-950/25 hover:bg-emerald-200/80 dark:hover:bg-emerald-500/30'
                   : rule.done
-                  ? 'bg-amber-50/30 dark:bg-amber-950/20 hover:bg-amber-50/50 dark:hover:bg-amber-950/35'
-                  : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/50';
+                  ? 'bg-amber-50/40 dark:bg-amber-950/20 hover:bg-amber-200/80 dark:hover:bg-amber-500/30'
+                  : 'hover:bg-indigo-100/90 dark:hover:bg-indigo-500/25';
+                const cellHover = 'transition-colors duration-100 hover:bg-indigo-200/45 dark:hover:bg-white/10';
 
                 return (
-                  <tr key={rule.id} className={`transition-colors ${rowBg}`}>
+                  <tr key={rule.id} className={`transition-colors duration-100 ${rowBg}`}>
                     <td
-                      className="py-2.5 px-2.5 align-top text-center font-mono text-xs text-slate-400 dark:text-slate-500 select-none"
+                      className={`py-2.5 px-2.5 align-top text-center font-mono text-xs text-slate-400 dark:text-slate-500 select-none whitespace-nowrap ${cellHover}`}
                       title={
                         filteredRules.length !== rules.length
                           ? `Позиция в общем списке: #${fullIndex} из ${rules.length}`
@@ -295,7 +297,7 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                     >
                       {idx + 1}
                     </td>
-                    <td className="py-2.5 px-3 align-top">
+                    <td className={`py-2.5 px-3 align-top ${cellHover}`}>
                       <div
                         className={`font-medium leading-snug ${
                           rule.ignored
@@ -305,21 +307,21 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                       >
                         {src.title}
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
                         {src.vlan !== '—' && (
-                          <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-slate-600 dark:text-slate-300">
+                          <span className="shrink-0 whitespace-nowrap rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-slate-600 dark:text-slate-300">
                             {src.vlan}
                           </span>
                         )}
-                        <span
-                          className={`font-mono break-all ${
+                        <TokenList
+                          inline
+                          value={src.address}
+                          className={`font-mono ${
                             rule.ignored
                               ? 'line-through text-slate-400 dark:text-slate-500'
                               : 'text-slate-500 dark:text-slate-400'
                           }`}
-                        >
-                          {src.address}
-                        </span>
+                        />
                       </div>
                     </td>
 
@@ -327,7 +329,7 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                       <ArrowRight className="w-4 h-4" />
                     </td>
 
-                    <td className="py-2.5 px-3 align-top">
+                    <td className={`py-2.5 px-3 align-top ${cellHover}`}>
                       <div
                         className={`font-medium leading-snug ${
                           rule.ignored
@@ -337,28 +339,28 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                       >
                         {dst.title}
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
                         {dst.vlan !== '—' && (
-                          <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-slate-600 dark:text-slate-300">
+                          <span className="shrink-0 whitespace-nowrap rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-slate-600 dark:text-slate-300">
                             {dst.vlan}
                           </span>
                         )}
-                        <span
-                          className={`font-mono break-all ${
+                        <TokenList
+                          inline
+                          value={dst.address}
+                          className={`font-mono ${
                             rule.ignored
                               ? 'line-through text-slate-400 dark:text-slate-500'
                               : 'text-slate-500 dark:text-slate-400'
                           }`}
-                        >
-                          {dst.address}
-                        </span>
+                        />
                       </div>
                     </td>
 
-                    <td className="py-2.5 px-3 align-top">
-                      <div className="inline-flex flex-wrap items-center gap-1">
+                    <td className={`py-2.5 px-3 align-top ${cellHover}`}>
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
                         <span
-                          className={`rounded px-1.5 py-0.5 text-xs font-semibold ${
+                          className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-semibold ${
                             rule.ignored
                               ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 line-through'
                               : 'bg-indigo-50 dark:bg-indigo-950/70 border border-transparent dark:border-indigo-800/60 text-indigo-700 dark:text-indigo-300'
@@ -366,26 +368,26 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                         >
                           {rule.protocol}
                         </span>
-                        <span
-                          className={`font-mono text-xs break-all ${
+                        <TokenList
+                          inline
+                          value={rule.ports || '—'}
+                          className={`font-mono text-xs ${
                             rule.ignored
                               ? 'line-through text-slate-400 dark:text-slate-500'
                               : 'text-slate-800 dark:text-slate-200'
                           }`}
-                        >
-                          {rule.ports || '—'}
-                        </span>
+                        />
                       </div>
                       {rule.group && (
                         <div className="mt-1">
-                          <span className="inline-block rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                          <span className="inline-block whitespace-nowrap rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] text-slate-600 dark:text-slate-400">
                             {rule.group}
                           </span>
                         </div>
                       )}
                     </td>
 
-                    <td className="py-2.5 px-3 align-top max-w-xs">
+                    <td className={`py-2.5 px-3 align-top max-w-md ${cellHover}`}>
                       {rule.ignored && (
                         <div className="mb-1">
                           <span className="inline-flex items-center gap-1 rounded-md border border-rose-300 dark:border-rose-700/80 bg-rose-100 dark:bg-rose-950/90 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-rose-700 dark:text-rose-300">
@@ -410,7 +412,7 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                       )}
                     </td>
 
-                    <td className="py-2.5 px-2 align-top text-center">
+                    <td className={`py-2.5 px-2 align-top text-center ${cellHover}`}>
                       <button
                         type="button"
                         onClick={() => toggleField(rule.id, 'done')}
@@ -429,7 +431,7 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                       </button>
                     </td>
 
-                    <td className="py-2.5 px-2 align-top text-center">
+                    <td className={`py-2.5 px-2 align-top text-center ${cellHover}`}>
                       <button
                         type="button"
                         onClick={() => toggleField(rule.id, 'verified')}
@@ -448,7 +450,7 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                       </button>
                     </td>
 
-                    <td className="py-2.5 px-2 align-top text-center">
+                    <td className={`py-2.5 px-2 align-top text-center ${cellHover}`}>
                       <button
                         type="button"
                         onClick={() => toggleField(rule.id, 'ignored')}
@@ -467,7 +469,7 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                       </button>
                     </td>
 
-                    <td className="py-2.5 px-2 align-top text-right">
+                    <td className={`py-2.5 px-2 align-top text-right whitespace-nowrap ${cellHover}`}>
                       <div className="inline-flex items-center gap-0.5">
                         <button
                           onClick={() => setCheckingRule(rule)}
@@ -793,10 +795,12 @@ function EndpointEditor({
             />
             <span className="leading-snug">
               <span className="font-medium">Все машины пула (конкретные IP)</span>
-              <span className="block text-[11px] font-mono text-slate-500 dark:text-slate-400 break-all">
-                {selectedPool.hosts.length > 0
-                  ? selectedPool.hosts.map((h) => h.ip).join(', ')
-                  : 'В пуле пока нет хостов'}
+              <span className="block text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                {selectedPool.hosts.length > 0 ? (
+                  <TokenList value={selectedPool.hosts.map((h) => h.ip).join(', ')} />
+                ) : (
+                  'В пуле пока нет хостов'
+                )}
               </span>
             </span>
           </label>
