@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Search,
@@ -12,6 +12,7 @@ import {
   Circle,
   Terminal,
   Ban,
+  Crosshair,
 } from 'lucide-react';
 import { ConnectivityRule, DevicePool, EndpointRef, Protocol } from '../types';
 import { getEffectiveScope, resolveEndpoint } from '../utils/export';
@@ -21,6 +22,7 @@ import { GroupSelect } from './GroupSelect';
 import { TokenList } from './TokenList';
 
 interface MatrixViewProps {
+  envId: string;
   pools: DevicePool[];
   rules: ConnectivityRule[];
   groups: string[];
@@ -31,8 +33,22 @@ interface MatrixViewProps {
 type StatusFilter = 'all' | 'active' | 'todo' | 'unverified' | 'ready' | 'ignored';
 
 const PROTOCOLS: Protocol[] = ['TCP', 'UDP', 'TCP+UDP', 'ICMP', 'ANY'];
+const ACTIVE_RULE_STORAGE_KEY = 'netmatrix_active_rule_v1';
 
-export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: MatrixViewProps) {
+function loadActiveRuleMap(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(ACTIVE_RULE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }: MatrixViewProps) {
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState('all');
   const [poolFilter, setPoolFilter] = useState('all');
@@ -43,6 +59,42 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
   const [groupTouchedManually, setGroupTouchedManually] = useState(false);
   const [checkingRule, setCheckingRule] = useState<ConnectivityRule | null>(null);
   const [deletingRule, setDeletingRule] = useState<ConnectivityRule | null>(null);
+  const [activeRuleMap, setActiveRuleMap] = useState<Record<string, string>>(loadActiveRuleMap);
+  const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
+
+  const activeRuleId = activeRuleMap[envId] || null;
+
+  const setActiveRuleId = (ruleId: string | null) => {
+    setActiveRuleMap((prev) => {
+      const next = { ...prev };
+      if (ruleId) {
+        next[envId] = ruleId;
+      } else {
+        delete next[envId];
+      }
+      try {
+        localStorage.setItem(ACTIVE_RULE_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const handleRowClick = (e: React.MouseEvent<HTMLTableRowElement>, ruleId: string) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, input, select, textarea')) return;
+    if (window.getSelection()?.toString().trim()) return;
+    setActiveRuleId(activeRuleId === ruleId ? null : ruleId);
+  };
+
+  const scrollToActiveRule = () => {
+    if (!activeRuleId) return;
+    const row = rowRefs.current[activeRuleId];
+    if (row) {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
 
   const filteredRules = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -86,6 +138,12 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
   }, [rules, pools, search, groupFilter, poolFilter, statusFilter]);
 
   const toggleField = (id: string, field: 'done' | 'verified' | 'ignored') => {
+    const target = rules.find((r) => r.id === id);
+    if (target && activeRuleId === id) {
+      if ((field === 'verified' && !target.verified) || (field === 'ignored' && !target.ignored)) {
+        setActiveRuleId(null);
+      }
+    }
     onChange(
       rules.map((r) => {
         if (r.id !== id) return r;
@@ -174,9 +232,21 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
 
   const confirmDeleteRule = () => {
     if (!deletingRule) return;
+    if (deletingRule.id === activeRuleId) {
+      setActiveRuleId(null);
+    }
     onChange(rules.filter((r) => r.id !== deletingRule.id));
     setDeletingRule(null);
   };
+
+  const activeRule = useMemo(
+    () => (activeRuleId ? rules.find((r) => r.id === activeRuleId) || null : null),
+    [rules, activeRuleId]
+  );
+  const activeRuleFilteredIdx = activeRule
+    ? filteredRules.findIndex((r) => r.id === activeRule.id)
+    : -1;
+  const activeRuleFullIdx = activeRule ? rules.indexOf(activeRule) : -1;
 
   return (
     <div className="space-y-4">
@@ -276,7 +346,10 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                 const fullIndex = rules.indexOf(rule) + 1;
                 const src = resolveEndpoint(rule.source, pools);
                 const dst = resolveEndpoint(rule.destination, pools);
-                const rowBg = rule.ignored
+                const isActive = activeRuleId === rule.id;
+                const rowBg = isActive
+                  ? 'bg-sky-100/90 dark:bg-sky-500/20 hover:bg-sky-200/80 dark:hover:bg-sky-500/30 border-l-4 border-l-sky-500 dark:border-l-sky-400 shadow-[inset_0_1px_0_0_rgba(14,165,233,0.45),inset_0_-1px_0_0_rgba(14,165,233,0.45)] dark:shadow-[inset_0_1px_0_0_rgba(56,189,248,0.5),inset_0_-1px_0_0_rgba(56,189,248,0.5)]'
+                  : rule.ignored
                   ? 'bg-rose-50/50 dark:bg-rose-950/20 hover:bg-rose-200/80 dark:hover:bg-rose-500/30 border-l-4 border-l-rose-500/80'
                   : rule.done && rule.verified
                   ? 'bg-emerald-50/45 dark:bg-emerald-950/25 hover:bg-emerald-200/80 dark:hover:bg-emerald-500/30'
@@ -286,16 +359,37 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                 const cellHover = 'transition-colors duration-100 hover:bg-indigo-200/45 dark:hover:bg-white/10';
 
                 return (
-                  <tr key={rule.id} className={`transition-colors duration-100 ${rowBg}`}>
+                  <tr
+                    key={rule.id}
+                    ref={(el) => {
+                      rowRefs.current[rule.id] = el;
+                    }}
+                    onClick={(e) => handleRowClick(e, rule.id)}
+                    className={`transition-colors duration-100 cursor-pointer ${rowBg}`}
+                  >
                     <td
-                      className={`py-2.5 px-2.5 align-top text-center font-mono text-xs text-slate-400 dark:text-slate-500 select-none whitespace-nowrap ${cellHover}`}
+                      className={`py-2.5 px-2.5 align-top text-center font-mono text-xs select-none whitespace-nowrap ${
+                        isActive
+                          ? 'font-bold text-sky-700 dark:text-sky-300'
+                          : 'text-slate-400 dark:text-slate-500'
+                      } ${cellHover}`}
                       title={
-                        filteredRules.length !== rules.length
-                          ? `Позиция в общем списке: #${fullIndex} из ${rules.length}`
-                          : `Правило #${idx + 1}`
+                        isActive
+                          ? 'Текущее проверяемое правило (кликните по строке, чтобы снять выделение)'
+                          : filteredRules.length !== rules.length
+                          ? `Позиция в общем списке: #${fullIndex} из ${rules.length} (кликните по строке, чтобы выделить)`
+                          : `Правило #${idx + 1} (кликните по строке, чтобы выделить)`
                       }
                     >
-                      {idx + 1}
+                      <div className="inline-flex flex-col items-center gap-1">
+                        <span>{idx + 1}</span>
+                        {isActive && (
+                          <span
+                            className="w-2 h-2 rounded-full bg-sky-500 dark:bg-sky-400 shadow-[0_0_8px_rgba(14,165,233,0.9)]"
+                            aria-label="Проверяется сейчас"
+                          />
+                        )}
+                      </div>
                     </td>
                     <td className={`py-2.5 px-3 align-top ${cellHover}`}>
                       <div
@@ -472,7 +566,10 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                     <td className={`py-2.5 px-2 align-top text-right whitespace-nowrap ${cellHover}`}>
                       <div className="inline-flex items-center gap-1">
                         <button
-                          onClick={() => setCheckingRule(rule)}
+                          onClick={() => {
+                            setActiveRuleId(rule.id);
+                            setCheckingRule(rule);
+                          }}
                           title="Проверить доступ (tnc / nc / telnet / curl)"
                           className="rounded-md p-1.5 bg-indigo-100 text-indigo-700 ring-1 ring-indigo-300/80 hover:bg-indigo-600 hover:text-white dark:bg-indigo-500/25 dark:text-indigo-200 dark:ring-indigo-400/50 dark:hover:bg-indigo-500 dark:hover:text-white transition-colors cursor-pointer"
                         >
@@ -524,12 +621,78 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
           pools={pools}
           onClose={() => setCheckingRule(null)}
           onMarkVerified={(ruleId) => {
+            if (activeRuleId === ruleId) {
+              setActiveRuleId(null);
+            }
             onChange(
               rules.map((r) => (r.id === ruleId ? { ...r, done: true, verified: true } : r))
             );
           }}
         />
       )}
+
+      {/* Floating active rule indicator */}
+      {activeRule && (() => {
+        const src = resolveEndpoint(activeRule.source, pools);
+        const dst = resolveEndpoint(activeRule.destination, pools);
+        const displayNum = activeRuleFilteredIdx >= 0 ? activeRuleFilteredIdx + 1 : activeRuleFullIdx + 1;
+        const isHiddenByFilter = activeRuleFilteredIdx < 0;
+        return (
+          <div className="no-print fixed bottom-4 left-1/2 -translate-x-1/2 z-40 max-w-[95vw]">
+            <div className="flex items-center gap-2 rounded-full border border-sky-400/70 dark:border-sky-400/50 bg-white/95 dark:bg-slate-900/95 px-3 py-1.5 shadow-lg backdrop-blur text-xs">
+              <button
+                type="button"
+                onClick={scrollToActiveRule}
+                disabled={isHiddenByFilter}
+                title={
+                  isHiddenByFilter
+                    ? 'Выделенное правило скрыто текущим фильтром'
+                    : 'Прокрутить к проверяемому правилу'
+                }
+                className={`inline-flex items-center gap-2 min-w-0 text-left ${
+                  isHiddenByFilter
+                    ? 'opacity-70 cursor-default'
+                    : 'hover:text-sky-600 dark:hover:text-sky-300 cursor-pointer'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1 shrink-0 rounded-full bg-sky-100 dark:bg-sky-500/25 px-2 py-0.5 font-mono font-semibold text-sky-700 dark:text-sky-300">
+                  <Crosshair className="w-3.5 h-3.5" />
+                  #{displayNum}
+                </span>
+                <span className="truncate max-w-[260px] sm:max-w-[420px] font-medium text-slate-800 dark:text-slate-100">
+                  {src.title} → {dst.title}
+                </span>
+                {activeRule.ports && (
+                  <span className="hidden sm:inline shrink-0 font-mono text-slate-500 dark:text-slate-400">
+                    {activeRule.protocol} {activeRule.ports}
+                  </span>
+                )}
+                {isHiddenByFilter && (
+                  <span className="shrink-0 text-[11px] text-amber-600 dark:text-amber-400">
+                    (скрыто фильтром)
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCheckingRule(activeRule)}
+                title="Открыть команды проверки"
+                className="shrink-0 rounded-full p-1 bg-indigo-100 text-indigo-700 hover:bg-indigo-600 hover:text-white dark:bg-indigo-500/25 dark:text-indigo-200 dark:hover:bg-indigo-500 dark:hover:text-white transition-colors cursor-pointer"
+              >
+                <Terminal className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveRuleId(null)}
+                title="Снять выделение"
+                className="shrink-0 rounded-full p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modal for Create / Edit Rule */}
       {editingRule && (

@@ -952,6 +952,7 @@ export default function App() {
 
         {activeTab === 'matrix' && (
           <MatrixView
+            envId={activeEnv.id}
             pools={activeEnv.pools}
             rules={activeEnv.rules}
             groups={allGroups}
