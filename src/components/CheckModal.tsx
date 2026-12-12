@@ -3,6 +3,7 @@ import { X, Copy, Check, Terminal, CheckCircle2, AlertTriangle } from 'lucide-re
 import { ConnectivityRule, DevicePool } from '../types';
 import { buildCheckCommand, CheckOS, CheckTool, extractTargets } from '../utils/checkCommands';
 import { copyToClipboard, resolveEndpoint } from '../utils/export';
+import { TokenList } from './TokenList';
 
 interface CheckModalProps {
   rule: ConnectivityRule;
@@ -109,20 +110,14 @@ export function CheckModal({ rule, pools, onClose, onMarkVerified }: CheckModalP
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto">
       <div className="w-full max-w-2xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xl space-y-4 my-auto">
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400">
-              <Terminal className="w-4 h-4" />
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-100 dark:bg-indigo-500/25 text-indigo-700 dark:text-indigo-200 ring-1 ring-indigo-300/70 dark:ring-indigo-400/40">
+              <Terminal className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                 Проверка доступности соединения
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Запустите с источника:{' '}
-                <span className="font-medium text-slate-700 dark:text-slate-300">
-                  {src.title} ({src.address})
-                </span>
-              </p>
             </div>
           </div>
           <button
@@ -132,6 +127,28 @@ export function CheckModal({ rule, pools, onClose, onMarkVerified }: CheckModalP
           >
             <X className="w-5 h-5" />
           </button>
+        </div>
+
+        {/* Source callout */}
+        <div className="rounded-lg border border-indigo-200/80 dark:border-indigo-800/60 bg-indigo-50/70 dark:bg-indigo-950/40 px-3.5 py-2.5">
+          <div className="text-sm font-medium text-slate-600 dark:text-slate-300">
+            Запустите с источника:
+          </div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              {src.title}
+            </span>
+            {src.vlan !== '—' && (
+              <span className="shrink-0 whitespace-nowrap rounded bg-white/80 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-xs font-medium text-slate-700 dark:text-slate-300">
+                {src.vlan}
+              </span>
+            )}
+            <TokenList
+              inline
+              value={src.address}
+              className="font-mono text-sm sm:text-base font-semibold text-indigo-700 dark:text-indigo-300"
+            />
+          </div>
         </div>
 
         {/* OS Switcher */}
@@ -194,14 +211,14 @@ export function CheckModal({ rule, pools, onClose, onMarkVerified }: CheckModalP
               type="text"
               value={targetInput}
               onChange={(e) => setTargetInput(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-indigo-500 focus:outline-none"
             />
             {dst.pool && dst.pool.hosts.length > 0 && (
-              <div className="mt-1.5 flex flex-wrap gap-1">
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
                 <button
                   type="button"
                   onClick={() => setTargetInput(dst.pool!.hosts.map((h) => h.ip).join(', '))}
-                  className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                  className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
                 >
                   Все хосты пула
                 </button>
@@ -210,7 +227,7 @@ export function CheckModal({ rule, pools, onClose, onMarkVerified }: CheckModalP
                     key={h.id}
                     type="button"
                     onClick={() => setTargetInput(h.ip)}
-                    className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 text-[11px] font-mono text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                    className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-xs font-mono text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
                     title={h.hostname || h.note || h.ip}
                   >
                     {h.ip}
@@ -227,7 +244,7 @@ export function CheckModal({ rule, pools, onClose, onMarkVerified }: CheckModalP
               type="text"
               value={portsInput}
               onChange={(e) => setPortsInput(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-indigo-500 focus:outline-none"
             />
           </div>
         </div>

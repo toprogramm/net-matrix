@@ -261,7 +261,7 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
               <th className="py-2.5 px-2 text-center w-24 whitespace-nowrap">Исполнено</th>
               <th className="py-2.5 px-2 text-center w-24 whitespace-nowrap">Доступ есть</th>
               <th className="py-2.5 px-2 text-center w-20 whitespace-nowrap">Игнор</th>
-              <th className="py-2.5 px-2 w-28 whitespace-nowrap"></th>
+              <th className="py-2.5 px-2 w-36 whitespace-nowrap"></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
@@ -470,13 +470,13 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                     </td>
 
                     <td className={`py-2.5 px-2 align-top text-right whitespace-nowrap ${cellHover}`}>
-                      <div className="inline-flex items-center gap-0.5">
+                      <div className="inline-flex items-center gap-1">
                         <button
                           onClick={() => setCheckingRule(rule)}
                           title="Проверить доступ (tnc / nc / telnet / curl)"
-                          className="rounded p-1 text-indigo-500 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/70 cursor-pointer"
+                          className="rounded-md p-1.5 bg-indigo-100 text-indigo-700 ring-1 ring-indigo-300/80 hover:bg-indigo-600 hover:text-white dark:bg-indigo-500/25 dark:text-indigo-200 dark:ring-indigo-400/50 dark:hover:bg-indigo-500 dark:hover:text-white transition-colors cursor-pointer"
                         >
-                          <Terminal className="w-3.5 h-3.5" />
+                          <Terminal className="w-4 h-4" />
                         </button>
                         <button
                           onClick={() => {
@@ -489,23 +489,23 @@ export function MatrixView({ pools, rules, groups, onChange, onAddGroup }: Matri
                             });
                           }}
                           title="Редактировать"
-                          className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                          className="rounded-md p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-200/80 dark:hover:bg-slate-700 hover:text-slate-800 dark:hover:text-slate-100 transition-colors cursor-pointer"
                         >
-                          <Pencil className="w-3.5 h-3.5" />
+                          <Pencil className="w-4 h-4" />
                         </button>
                         <button
                           onClick={() => duplicateRule(rule)}
                           title="Дублировать"
-                          className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                          className="rounded-md p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-200/80 dark:hover:bg-slate-700 hover:text-slate-800 dark:hover:text-slate-100 transition-colors cursor-pointer"
                         >
-                          <Copy className="w-3.5 h-3.5" />
+                          <Copy className="w-4 h-4" />
                         </button>
                         <button
                           onClick={() => setDeletingRule(rule)}
                           title="Удалить"
-                          className="rounded p-1 text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                          className="rounded-md p-1.5 text-slate-500 dark:text-slate-400 hover:bg-rose-100 dark:hover:bg-rose-950/70 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </td>
