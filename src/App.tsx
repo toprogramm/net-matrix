@@ -871,7 +871,7 @@ export default function App() {
           {/* Compact progress indicator */}
           <div className="flex items-center gap-4 py-2 text-xs">
             <div className="flex items-center gap-2">
-              <span className="text-slate-500 dark:text-slate-400">Исполнено:</span>
+              <span className="text-slate-500 dark:text-slate-400">К исполнению:</span>
               <span className="font-semibold text-amber-700 dark:text-amber-400">
                 {doneCount}/{activeTotal}
               </span>

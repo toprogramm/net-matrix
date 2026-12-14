@@ -108,9 +108,9 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
         return false;
       }
       if (statusFilter === 'active' && rule.ignored) return false;
-      if (statusFilter === 'todo' && (rule.done || rule.ignored)) return false;
+      if (statusFilter === 'todo' && (!rule.done || rule.verified || rule.ignored)) return false;
       if (statusFilter === 'unverified' && (rule.verified || rule.ignored)) return false;
-      if (statusFilter === 'ready' && (!(rule.done && rule.verified) || rule.ignored)) return false;
+      if (statusFilter === 'ready' && (!rule.verified || rule.ignored)) return false;
       if (statusFilter === 'ignored' && !rule.ignored) return false;
 
       if (q) {
@@ -150,10 +150,6 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
         const nextVal = !r[field];
         if (field === 'ignored') {
           return { ...r, ignored: nextVal };
-        }
-        // Если отметили "Доступ есть", логично считать что правило также исполнено
-        if (field === 'verified' && nextVal && !r.done) {
-          return { ...r, verified: true, done: true, ignored: false };
         }
         return { ...r, [field]: nextVal, ignored: nextVal ? false : r.ignored };
       })
@@ -296,9 +292,9 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
         >
           <option value="all">Любой статус</option>
           <option value="active">Только актуальные (без игнора)</option>
-          <option value="todo">Не исполнено</option>
+          <option value="todo">К исполнению</option>
           <option value="unverified">Не проверено</option>
-          <option value="ready">Исполнено и проверено</option>
+          <option value="ready">Доступ есть (проверено)</option>
           <option value="ignored">Игнор (не требуется)</option>
         </select>
 
@@ -328,7 +324,7 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
               <th className="py-2.5 px-3 min-w-[230px]">Назначение (Куда)</th>
               <th className="py-2.5 px-3 min-w-[190px]">Протокол / Порты</th>
               <th className="py-2.5 px-3 min-w-[260px]">Назначение / Комментарий</th>
-              <th className="py-2.5 px-2 text-center w-24 whitespace-nowrap">Исполнено</th>
+              <th className="py-2.5 px-2 text-center w-28 whitespace-nowrap">К исполнению</th>
               <th className="py-2.5 px-2 text-center w-24 whitespace-nowrap">Доступ есть</th>
               <th className="py-2.5 px-2 text-center w-20 whitespace-nowrap">Игнор</th>
               <th className="py-2.5 px-2 w-36 whitespace-nowrap"></th>
@@ -351,7 +347,7 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
                   ? 'bg-sky-100/90 dark:bg-sky-500/20 hover:bg-sky-200/80 dark:hover:bg-sky-500/30 border-l-4 border-l-sky-500 dark:border-l-sky-400 shadow-[inset_0_1px_0_0_rgba(14,165,233,0.45),inset_0_-1px_0_0_rgba(14,165,233,0.45)] dark:shadow-[inset_0_1px_0_0_rgba(56,189,248,0.5),inset_0_-1px_0_0_rgba(56,189,248,0.5)]'
                   : rule.ignored
                   ? 'bg-rose-50/50 dark:bg-rose-950/20 hover:bg-rose-200/80 dark:hover:bg-rose-500/30 border-l-4 border-l-rose-500/80'
-                  : rule.done && rule.verified
+                  : rule.verified
                   ? 'bg-emerald-50/45 dark:bg-emerald-950/25 hover:bg-emerald-200/80 dark:hover:bg-emerald-500/30'
                   : rule.done
                   ? 'bg-amber-50/40 dark:bg-amber-950/20 hover:bg-amber-200/80 dark:hover:bg-amber-500/30'
@@ -510,7 +506,7 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
                       <button
                         type="button"
                         onClick={() => toggleField(rule.id, 'done')}
-                        title="Отметить: правило исполнено сетевиками"
+                        title="Передано к исполнению"
                         className={`inline-flex items-center justify-center rounded-lg p-1.5 transition-colors cursor-pointer ${
                           rule.done
                             ? 'text-amber-600 dark:text-amber-400 bg-amber-100/70 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900/60'
@@ -625,7 +621,7 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
               setActiveRuleId(null);
             }
             onChange(
-              rules.map((r) => (r.id === ruleId ? { ...r, done: true, verified: true } : r))
+              rules.map((r) => (r.id === ruleId ? { ...r, verified: true, ignored: false } : r))
             );
           }}
         />
@@ -805,7 +801,7 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
                   onChange={(e) => setEditingRule({ ...editingRule, done: e.target.checked })}
                   className="rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500"
                 />
-                Исполнено сетевиками
+                К исполнению
               </label>
               <label className="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
@@ -815,7 +811,6 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
                     setEditingRule({
                       ...editingRule,
                       verified: e.target.checked,
-                      done: e.target.checked ? true : editingRule.done,
                       ignored: e.target.checked ? false : editingRule.ignored,
                     })
                   }

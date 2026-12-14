@@ -76,7 +76,7 @@ export function generateMarkdownReport(env: NetEnvironment): string {
   }
 
   lines.push('', '## 2. Матрица сетевых доступов', '');
-  lines.push('| # | Группа | Откуда (Пул / VLAN / Адрес) | Куда (Пул / VLAN / Адрес) | Протокол | Порты | Назначение | Исполнено | Проверено |');
+  lines.push('| # | Группа | Откуда (Пул / VLAN / Адрес) | Куда (Пул / VLAN / Адрес) | Протокол | Порты | Назначение | К исполнению | Проверено |');
   lines.push('| :---: | --- | --- | --- | --- | --- | --- | :---: | :---: |');
   env.rules.forEach((rule, idx) => {
     const src = resolveEndpoint(rule.source, env.pools);
@@ -115,7 +115,7 @@ export function generateCsvReport(env: NetEnvironment): string {
     'Протокол',
     'Порты',
     'Назначение доступа',
-    'Исполнено',
+    'К исполнению',
     'Доступ проверен',
     'Комментарий',
   ];

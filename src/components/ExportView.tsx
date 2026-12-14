@@ -21,7 +21,7 @@ export function ExportView({ env, onExportJson }: ExportViewProps) {
   const [scope, setScope] = useState<ExportScope>('required');
   const [copied, setCopied] = useState(false);
 
-  const requiredRules = env.rules.filter((r) => !r.ignored && !r.done && !r.verified);
+  const requiredRules = env.rules.filter((r) => !r.ignored && !r.verified);
   const allRules = env.rules;
 
   const requiredEnv: NetEnvironment = { ...env, rules: requiredRules };
@@ -82,7 +82,7 @@ export function ExportView({ env, onExportJson }: ExportViewProps) {
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={downloadRequiredCsv}
-            title="Скачать CSV только с правилами к открытию (без выполненных и игнорируемых)"
+            title="Скачать CSV только с правилами к открытию (включая «К исполнению», без проверенных и игнорируемых)"
             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white shadow-xs hover:bg-emerald-500 cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4" />
@@ -131,7 +131,7 @@ export function ExportView({ env, onExportJson }: ExportViewProps) {
             </h2>
             <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-600 dark:text-slate-300">
               {scope === 'required'
-                ? 'Только требуемые (без выполненных и игнора)'
+                ? 'Только требуемые (без проверенных и игнора)'
                 : 'Все правила'}
             </span>
           </div>
@@ -195,7 +195,7 @@ export function ExportView({ env, onExportJson }: ExportViewProps) {
           </h3>
           {activeEnv.rules.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-sm text-slate-500 dark:text-slate-400">
-              Все актуальные правила уже выполнены — сетевикам ничего открывать не нужно.
+              Все актуальные правила уже проверены — к исполнению ничего не осталось.
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -254,7 +254,7 @@ export function ExportView({ env, onExportJson }: ExportViewProps) {
                             : rule.verified
                             ? '✅ Проверено'
                             : rule.done
-                            ? '🟡 Исполнено'
+                            ? '🟡 К исполнению'
                             : '⬜ Открыть'}
                         </td>
                       </tr>

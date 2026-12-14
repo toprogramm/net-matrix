@@ -264,3 +264,156 @@ export function buildCheckCommand(
     }
   }
 }
+
+export interface GeneratedListener {
+  script: string;
+  ports: number[];
+  note?: string;
+}
+
+export function buildPsListenerScript(
+  portsStr: string,
+  timeoutMinutes: number,
+  protocol?: Protocol
+): GeneratedListener {
+  const { ports: rawTokens } = extractPorts(portsStr);
+  const resolvedPorts: number[] = [];
+  let truncatedLargeRange = false;
+
+  for (const token of rawTokens) {
+    if (token.includes('-')) {
+      const [startStr, endStr] = token.split('-');
+      const start = Number(startStr);
+      const end = Number(endStr);
+      if (
+        Number.isInteger(start) &&
+        Number.isInteger(end) &&
+        start >= 1 &&
+        end <= 65535 &&
+        end >= start
+      ) {
+        if (end - start <= 20) {
+          for (let p = start; p <= end; p++) {
+            resolvedPorts.push(p);
+          }
+        } else {
+          resolvedPorts.push(start);
+          truncatedLargeRange = true;
+        }
+      }
+    } else {
+      const p = Number(token);
+      if (Number.isInteger(p) && p >= 1 && p <= 65535) {
+        resolvedPorts.push(p);
+      }
+    }
+  }
+
+  const uniquePorts = Array.from(new Set(resolvedPorts));
+  const finalPorts = uniquePorts.length > 0 ? uniquePorts : [443];
+  const safeTimeout =
+    Number.isFinite(timeoutMinutes) && timeoutMinutes > 0
+      ? Math.min(1440, Math.round(timeoutMinutes))
+      : 15;
+
+  const warnings: string[] = [];
+  if (protocol === 'UDP' || protocol === 'TCP+UDP') {
+    warnings.push(
+      'Скрипт поднимает только TCP-листенеры (TcpListener). Занятые порты автоматически пропускаются.'
+    );
+  } else if (protocol === 'ICMP') {
+    warnings.push('Для ICMP (ping) листенер портов не требуется.');
+  }
+  if (truncatedLargeRange) {
+    warnings.push(
+      'Для больших диапазонов (>20 портов) подставлен только первый порт диапазона.'
+    );
+  }
+
+  const script = `# Configuration
+$Ports = @(${finalPorts.join(', ')})
+$TimeoutMinutes = ${safeTimeout}
+$ListenAddress = "0.0.0.0"
+
+$Listeners = @{}
+$EndTime = (Get-Date).AddMinutes($TimeoutMinutes)
+
+Clear-Host
+Write-Host "Host: $env:COMPUTERNAME | PID: $PID | Timeout: $TimeoutMinutes min" -ForegroundColor Cyan
+
+try {
+    foreach ($Port in ($Ports | Select-Object -Unique)) {
+        $Existing = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+
+        if ($Existing) {
+            foreach ($Connection in $Existing) {
+                $Process = Get-Process -Id $Connection.OwningProcess -ErrorAction SilentlyContinue
+                Write-Host "[BUSY] TCP $Port | PID: $($Connection.OwningProcess) | $($Process.ProcessName)" -ForegroundColor Yellow
+            }
+            continue
+        }
+
+        $Listener = $null
+        try {
+            $Listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Parse($ListenAddress), $Port)
+            $Listener.ExclusiveAddressUse = $true
+            $Listener.Start()
+            $Listeners[$Port] = $Listener
+            Write-Host "[OK] Listening on TCP $Port" -ForegroundColor Green
+        }
+        catch {
+            if ($Listener) { $Listener.Stop() }
+            Write-Host "[ERROR] TCP \${Port}: $($_.Exception.Message)" -ForegroundColor Red
+        }
+    }
+
+    if ($Listeners.Count -eq 0) { return }
+    Write-Host "\`nWaiting for connections. Stop: Ctrl+Break" -ForegroundColor Cyan
+
+    while ((Get-Date) -lt $EndTime) {
+        foreach ($Port in $Listeners.Keys) {
+            if ($Listeners[$Port].Pending()) {
+                $Client = $Listeners[$Port].AcceptTcpClient()
+                try {
+                    $Local = $Client.Client.LocalEndPoint
+                    $Remote = $Client.Client.RemoteEndPoint
+                    $Time = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+
+                    $Message = "TCP CONNECTION SUCCESSFUL\`r\`n"
+                    $Message += "Hostname : $env:COMPUTERNAME\`r\`n"
+                    $Message += "Server IP: $($Local.Address)\`r\`n"
+                    $Message += "TCP Port : $($Local.Port)\`r\`n"
+                    $Message += "Client IP: $($Remote.Address)\`r\`n"
+                    $Message += "Time     : $Time\`r\`n"
+
+                    Write-Host "[$Time] [CONNECTED] $Remote -> $Local" -ForegroundColor Cyan
+
+                    $Client.SendTimeout = 2000
+                    $Stream = $Client.GetStream()
+                    $Bytes = [System.Text.Encoding]::ASCII.GetBytes($Message)
+                    $Stream.Write($Bytes, 0, $Bytes.Length)
+                    $Stream.Flush()
+                }
+                catch {
+                    Write-Host "[ERROR] TCP \${Port}: $($_.Exception.Message)" -ForegroundColor Red
+                }
+                finally { $Client.Close() }
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+}
+finally {
+    foreach ($Port in $Listeners.Keys) {
+        $Listeners[$Port].Stop()
+        Write-Host "[RELEASED] TCP $Port" -ForegroundColor Green
+    }
+    $Listeners.Clear()
+}`;
+
+  return {
+    script,
+    ports: finalPorts,
+    note: warnings.join(' ') || undefined,
+  };
+}
