@@ -16,8 +16,10 @@ import {
   X,
   Sun,
   Moon,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
-import { NetEnvironment } from './types';
+import { ConnectivityRule, NetEnvironment } from './types';
 import { BUILT_IN_ENVIRONMENTS, BUILT_IN_FILE_NAMES } from './data/citrixPreset';
 import { MatrixView } from './components/MatrixView';
 import { PoolsView } from './components/PoolsView';
@@ -42,8 +44,16 @@ import {
 
 const STORAGE_KEY = 'netmatrix_environments_v1';
 const THEME_KEY = 'netmatrix_theme_v1';
+const HIDE_HIDDEN_KEY = 'netmatrix_hide_hidden_v1';
 const FILE_NAMES_KEY = 'netmatrix_filenames_v1';
 const FILE_FOLDERS_KEY = 'netmatrix_filefolders_v1';
+
+function isRuleUsingHiddenPool(rule: ConnectivityRule, hiddenPoolIds: Set<string>): boolean {
+  return Boolean(
+    (rule.source.poolId && hiddenPoolIds.has(rule.source.poolId)) ||
+      (rule.destination.poolId && hiddenPoolIds.has(rule.destination.poolId))
+  );
+}
 
 function generateEnvId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -97,6 +107,15 @@ function loadInitialTheme(): 'dark' | 'light' {
   return 'dark';
 }
 
+function loadInitialHideHidden(): boolean {
+  try {
+    return localStorage.getItem(HIDE_HIDDEN_KEY) === 'true';
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 function loadInitialEnvironments(): NetEnvironment[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -137,6 +156,7 @@ export default function App() {
   const [newEnvDesc, setNewEnvDesc] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [theme, setTheme] = useState<'dark' | 'light'>(loadInitialTheme);
+  const [hideHidden, setHideHidden] = useState<boolean>(loadInitialHideHidden);
   const [dirHandle, setDirHandle] = useState<FileSystemDirectoryHandleLike | null>(null);
   const [fileHandles, setFileHandles] = useState<Record<string, FileSystemFileHandleLike>>({});
   const [fileNames, setFileNames] = useState<Record<string, string>>(loadInitialFileNames);
@@ -195,6 +215,14 @@ export default function App() {
 
   useEffect(() => {
     try {
+      localStorage.setItem(HIDE_HIDDEN_KEY, String(hideHidden));
+    } catch {
+      // ignore
+    }
+  }, [hideHidden]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(environments));
     } catch {
       // ignore quota errors
@@ -224,7 +252,24 @@ export default function App() {
   };
 
   const handleSaveJson = async () => {
-    const json = JSON.stringify(activeEnv, null, 2);
+    const needsHiddenNormalization = activeEnv.pools.some((p) => typeof p.hidden !== 'boolean');
+    const normalizedEnv: NetEnvironment = needsHiddenNormalization
+      ? {
+          ...activeEnv,
+          pools: activeEnv.pools.map((p) => ({
+            ...p,
+            hidden: Boolean(p.hidden),
+          })),
+        }
+      : activeEnv;
+
+    if (needsHiddenNormalization) {
+      setEnvironments((prev) =>
+        prev.map((e) => (e.id === normalizedEnv.id ? normalizedEnv : e))
+      );
+    }
+
+    const json = JSON.stringify(normalizedEnv, null, 2);
     const targetName = effectiveTargetFile;
 
     // 1. Если файл уже привязан — пишем прямо в него на диск
@@ -654,6 +699,32 @@ export default function App() {
     showToast(`Удалено окружение «${deletedName}»`);
   };
 
+  const hiddenPoolIds = useMemo(
+    () => new Set(activeEnv.pools.filter((p) => Boolean(p.hidden)).map((p) => p.id)),
+    [activeEnv.pools]
+  );
+
+  const visiblePools = useMemo(
+    () => (hideHidden ? activeEnv.pools.filter((p) => !p.hidden) : activeEnv.pools),
+    [activeEnv.pools, hideHidden]
+  );
+
+  const visibleRules = useMemo(
+    () =>
+      hideHidden
+        ? activeEnv.rules.filter((r) => !isRuleUsingHiddenPool(r, hiddenPoolIds))
+        : activeEnv.rules,
+    [activeEnv.rules, hiddenPoolIds, hideHidden]
+  );
+
+  const visibleEnv = useMemo<NetEnvironment>(
+    () =>
+      hideHidden
+        ? { ...activeEnv, pools: visiblePools, rules: visibleRules }
+        : activeEnv,
+    [activeEnv, hideHidden, visiblePools, visibleRules]
+  );
+
   // Все группы текущего окружения (явно добавленные + из пулов + из правил)
   const allGroups = useMemo(() => {
     const set = new Set<string>();
@@ -669,6 +740,34 @@ export default function App() {
     return Array.from(set);
   }, [activeEnv.groups, activeEnv.pools, activeEnv.rules]);
 
+  // Группы, видимые в текущем режиме (при скрытии не показываем группы, которые есть только у скрытых пулов/правил)
+  const visibleGroups = useMemo(() => {
+    if (!hideHidden) return allGroups;
+    const visibleSet = new Set<string>();
+    visiblePools.forEach((p) => {
+      if (p.group?.trim()) visibleSet.add(p.group.trim());
+    });
+    visibleRules.forEach((r) => {
+      if (r.group?.trim()) visibleSet.add(r.group.trim());
+    });
+    const hiddenOnlySet = new Set<string>();
+    activeEnv.pools.forEach((p) => {
+      if (p.hidden && p.group?.trim() && !visibleSet.has(p.group.trim())) {
+        hiddenOnlySet.add(p.group.trim());
+      }
+    });
+    activeEnv.rules.forEach((r) => {
+      if (isRuleUsingHiddenPool(r, hiddenPoolIds) && r.group?.trim() && !visibleSet.has(r.group.trim())) {
+        hiddenOnlySet.add(r.group.trim());
+      }
+    });
+    (activeEnv.groups || []).forEach((g) => {
+      const clean = g.trim();
+      if (clean && !hiddenOnlySet.has(clean)) visibleSet.add(clean);
+    });
+    return Array.from(visibleSet);
+  }, [allGroups, hideHidden, visiblePools, visibleRules, activeEnv.pools, activeEnv.rules, activeEnv.groups, hiddenPoolIds]);
+
   const handleAddGroup = (groupName: string) => {
     const clean = groupName.trim();
     if (!clean) return;
@@ -681,10 +780,10 @@ export default function App() {
     });
   };
 
-  // Stats (игнорируемые правила не участвуют в прогрессе)
-  const totalRules = activeEnv.rules.length;
-  const ignoredCount = activeEnv.rules.filter((r) => r.ignored).length;
-  const activeRules = activeEnv.rules.filter((r) => !r.ignored);
+  // Stats (игнорируемые правила и скрытые связи при включённом режиме скрытия не участвуют в прогрессе)
+  const totalRules = visibleRules.length;
+  const ignoredCount = visibleRules.filter((r) => r.ignored).length;
+  const activeRules = visibleRules.filter((r) => !r.ignored);
   const activeTotal = activeRules.length;
   const doneCount = activeRules.filter((r) => r.done).length;
   const verifiedCount = activeRules.filter((r) => r.verified).length;
@@ -826,6 +925,23 @@ export default function App() {
             </button>
 
             <button
+              onClick={() => setHideHidden((v) => !v)}
+              title={
+                hideHidden
+                  ? 'Скрытые пулы и их связи скрыты (нажмите, чтобы показать)'
+                  : 'Скрыть скрытые пулы и их связи (режим показа)'
+              }
+              aria-pressed={hideHidden}
+              className={`rounded-lg border p-1.5 transition-colors cursor-pointer ${
+                hideHidden
+                  ? 'border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/60'
+                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/80'
+              }`}
+            >
+              {hideHidden ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+
+            <button
               onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
               title={theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'}
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-1.5 text-slate-600 dark:text-amber-300 hover:bg-slate-50 dark:hover:bg-slate-700/80 cursor-pointer"
@@ -858,7 +974,7 @@ export default function App() {
               active={activeTab === 'pools'}
               onClick={() => setActiveTab('pools')}
               icon={<Layers className="w-4 h-4" />}
-              label={`Пулы и хосты (${activeEnv.pools.length})`}
+              label={`Пулы и хосты (${visiblePools.length})`}
             />
             <TabButton
               active={activeTab === 'export'}
@@ -955,7 +1071,8 @@ export default function App() {
             envId={activeEnv.id}
             pools={activeEnv.pools}
             rules={activeEnv.rules}
-            groups={allGroups}
+            groups={visibleGroups}
+            hideHidden={hideHidden}
             onChange={(rules) => updateActiveEnv((env) => ({ ...env, rules }))}
             onAddGroup={handleAddGroup}
           />
@@ -964,12 +1081,13 @@ export default function App() {
           <PoolsView
             pools={activeEnv.pools}
             groups={allGroups}
+            hideHidden={hideHidden}
             onChange={(pools) => updateActiveEnv((env) => ({ ...env, pools }))}
             onAddGroup={handleAddGroup}
           />
         )}
         {activeTab === 'export' && (
-          <ExportView env={activeEnv} onExportJson={() => void handleSaveJson()} />
+          <ExportView env={visibleEnv} onExportJson={() => void handleSaveJson()} />
         )}
       </main>
 

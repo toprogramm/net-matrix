@@ -16,6 +16,7 @@ export interface DevicePool {
   domain?: string;
   group?: string;
   kind: PoolKind;
+  hidden?: boolean;
   description?: string;
   hosts: HostItem[];
 }

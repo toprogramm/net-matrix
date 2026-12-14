@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, Pencil, Copy, Server, Monitor, Globe, Check, X, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, Pencil, Copy, Server, Monitor, Globe, Check, X, RefreshCw, Eye, EyeOff } from 'lucide-react';
 import { DevicePool, HostItem, PoolKind } from '../types';
 import { ConfirmModal } from './ConfirmModal';
 import { GroupSelect } from './GroupSelect';
@@ -41,6 +41,7 @@ function applyDomainToHostname(hostname: string | undefined, domain: string): st
 interface PoolsViewProps {
   pools: DevicePool[];
   groups: string[];
+  hideHidden: boolean;
   onChange: (pools: DevicePool[]) => void;
   onAddGroup: (groupName: string) => void;
 }
@@ -63,7 +64,7 @@ const KIND_META: Record<PoolKind, { label: string; badge: string; icon: React.Re
   },
 };
 
-export function PoolsView({ pools, groups, onChange, onAddGroup }: PoolsViewProps) {
+export function PoolsView({ pools, groups, hideHidden, onChange, onAddGroup }: PoolsViewProps) {
   const [editingPool, setEditingPool] = useState<DevicePool | null>(null);
   const [isNewPool, setIsNewPool] = useState(false);
   const [duplicateAfterPoolId, setDuplicateAfterPoolId] = useState<string | null>(null);
@@ -94,6 +95,7 @@ export function PoolsView({ pools, groups, onChange, onAddGroup }: PoolsViewProp
       domain: '',
       group: '',
       kind: 'internal',
+      hidden: false,
       description: '',
       hosts: [],
     });
@@ -122,6 +124,7 @@ export function PoolsView({ pools, groups, onChange, onAddGroup }: PoolsViewProp
       ...editingPool,
       domain: normalizeDomain(editingPool.domain) || undefined,
       group: editingPool.group?.trim() || undefined,
+      hidden: Boolean(editingPool.hidden),
     };
     if (isNewPool) {
       if (duplicateAfterPoolId) {
@@ -266,6 +269,14 @@ export function PoolsView({ pools, groups, onChange, onAddGroup }: PoolsViewProp
     }, 1800);
   };
 
+  const togglePoolHidden = (poolId: string) => {
+    onChange(
+      pools.map((p) => (p.id === poolId ? { ...p, hidden: !p.hidden } : p))
+    );
+  };
+
+  const displayedPools = hideHidden ? pools.filter((p) => !p.hidden) : pools;
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -284,13 +295,13 @@ export function PoolsView({ pools, groups, onChange, onAddGroup }: PoolsViewProp
         </button>
       </div>
 
-      {pools.length === 0 ? (
+      {displayedPools.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-10 text-center text-slate-500 dark:text-slate-400">
           Пока нет ни одного пула. Нажмите «Добавить пул», чтобы задать VLAN и подсети.
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {pools.map((pool) => {
+          {displayedPools.map((pool) => {
             const meta = KIND_META[pool.kind] || KIND_META.internal;
             const draft = hostDrafts[pool.id] || { ip: '', hostname: '', note: '' };
             const subnetPrefix = extractIpv4Prefix(pool.subnet);
@@ -314,7 +325,11 @@ export function PoolsView({ pools, groups, onChange, onAddGroup }: PoolsViewProp
             return (
               <div
                 key={pool.id}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs flex flex-col justify-between"
+                className={`rounded-xl border shadow-xs flex flex-col justify-between ${
+                  pool.hidden
+                    ? 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60'
+                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                }`}
               >
                 <div className="p-4 space-y-3">
                   <div className="flex items-start justify-between gap-2">
@@ -332,6 +347,15 @@ export function PoolsView({ pools, groups, onChange, onAddGroup }: PoolsViewProp
                             {pool.group}
                           </span>
                         )}
+                        {pool.hidden && (
+                          <span
+                            title="Скрытый пул — скрывается вместе со своими связями при нажатии на кнопку с глазом"
+                            className="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-medium text-slate-600 dark:text-slate-300"
+                          >
+                            <EyeOff className="w-3 h-3" />
+                            Скрытый
+                          </span>
+                        )}
                       </div>
                       {pool.description && (
                         <p className="text-xs text-slate-500 dark:text-slate-400">{pool.description}</p>
@@ -339,10 +363,26 @@ export function PoolsView({ pools, groups, onChange, onAddGroup }: PoolsViewProp
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
+                        type="button"
+                        onClick={() => togglePoolHidden(pool.id)}
+                        title={
+                          pool.hidden
+                            ? 'Сделать пул обычным (видимым в режиме показа)'
+                            : 'Пометить пул как скрытый (будет скрываться вместе со связями по кнопке с глазом)'
+                        }
+                        className={`rounded-md p-1.5 transition-colors cursor-pointer ${
+                          pool.hidden
+                            ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-300/80 dark:hover:bg-slate-700'
+                            : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {pool.hidden ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                      <button
                         onClick={() => {
                           setIsNewPool(false);
                           setDuplicateAfterPoolId(null);
-                          setEditingPool({ ...pool });
+                          setEditingPool({ ...pool, hidden: Boolean(pool.hidden) });
                         }}
                         title="Редактировать пул"
                         className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
@@ -788,6 +828,16 @@ export function PoolsView({ pools, groups, onChange, onAddGroup }: PoolsViewProp
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
                 />
               </div>
+
+              <label className="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editingPool.hidden)}
+                  onChange={(e) => setEditingPool({ ...editingPool, hidden: e.target.checked })}
+                  className="rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Скрытый пул (скрывать пул и его связи по кнопке с глазом)</span>
+              </label>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">

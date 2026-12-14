@@ -13,6 +13,7 @@ import {
   Terminal,
   Ban,
   Crosshair,
+  EyeOff,
 } from 'lucide-react';
 import { ConnectivityRule, DevicePool, EndpointRef, Protocol } from '../types';
 import { getEffectiveScope, resolveEndpoint } from '../utils/export';
@@ -26,6 +27,7 @@ interface MatrixViewProps {
   pools: DevicePool[];
   rules: ConnectivityRule[];
   groups: string[];
+  hideHidden: boolean;
   onChange: (rules: ConnectivityRule[]) => void;
   onAddGroup: (groupName: string) => void;
 }
@@ -48,7 +50,7 @@ function loadActiveRuleMap(): Record<string, string> {
   return {};
 }
 
-export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }: MatrixViewProps) {
+export function MatrixView({ envId, pools, rules, groups, hideHidden, onChange, onAddGroup }: MatrixViewProps) {
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState('all');
   const [poolFilter, setPoolFilter] = useState('all');
@@ -96,14 +98,41 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
     }
   };
 
+  const hiddenPoolIds = useMemo(
+    () => new Set(pools.filter((p) => Boolean(p.hidden)).map((p) => p.id)),
+    [pools]
+  );
+
+  const visiblePools = useMemo(
+    () => (hideHidden ? pools.filter((p) => !p.hidden) : pools),
+    [pools, hideHidden]
+  );
+
+  const visibleRules = useMemo(() => {
+    if (!hideHidden) return rules;
+    return rules.filter(
+      (rule) =>
+        !(rule.source.poolId && hiddenPoolIds.has(rule.source.poolId)) &&
+        !(rule.destination.poolId && hiddenPoolIds.has(rule.destination.poolId))
+    );
+  }, [rules, hiddenPoolIds, hideHidden]);
+
+  const effectivePoolFilter =
+    hideHidden && poolFilter !== 'all' && hiddenPoolIds.has(poolFilter)
+      ? 'all'
+      : poolFilter;
+
+  const effectiveGroupFilter =
+    groupFilter !== 'all' && !groups.includes(groupFilter) ? 'all' : groupFilter;
+
   const filteredRules = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return rules.filter((rule) => {
-      if (groupFilter !== 'all' && rule.group !== groupFilter) return false;
+    return visibleRules.filter((rule) => {
+      if (effectiveGroupFilter !== 'all' && rule.group !== effectiveGroupFilter) return false;
       if (
-        poolFilter !== 'all' &&
-        rule.source.poolId !== poolFilter &&
-        rule.destination.poolId !== poolFilter
+        effectivePoolFilter !== 'all' &&
+        rule.source.poolId !== effectivePoolFilter &&
+        rule.destination.poolId !== effectivePoolFilter
       ) {
         return false;
       }
@@ -135,7 +164,7 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
       }
       return true;
     });
-  }, [rules, pools, search, groupFilter, poolFilter, statusFilter]);
+  }, [visibleRules, pools, search, effectiveGroupFilter, effectivePoolFilter, statusFilter]);
 
   const toggleField = (id: string, field: 'done' | 'verified' | 'ignored') => {
     const target = rules.find((r) => r.id === id);
@@ -159,8 +188,9 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
   const openNewRule = () => {
     setIsNewRule(true);
     setGroupTouchedManually(false);
-    const defaultSrcPool = pools[0];
-    const defaultDstPool = pools[1] || pools[0];
+    const poolChoices = visiblePools.length > 0 ? visiblePools : pools;
+    const defaultSrcPool = poolChoices[0];
+    const defaultDstPool = poolChoices[1] || poolChoices[0];
     const autoGroup = defaultSrcPool?.group || defaultDstPool?.group || '';
     setEditingRule({
       id: `r-${Date.now()}`,
@@ -236,13 +266,13 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
   };
 
   const activeRule = useMemo(
-    () => (activeRuleId ? rules.find((r) => r.id === activeRuleId) || null : null),
-    [rules, activeRuleId]
+    () => (activeRuleId ? visibleRules.find((r) => r.id === activeRuleId) || null : null),
+    [visibleRules, activeRuleId]
   );
   const activeRuleFilteredIdx = activeRule
     ? filteredRules.findIndex((r) => r.id === activeRule.id)
     : -1;
-  const activeRuleFullIdx = activeRule ? rules.indexOf(activeRule) : -1;
+  const activeRuleFullIdx = activeRule ? visibleRules.indexOf(activeRule) : -1;
 
   return (
     <div className="space-y-4">
@@ -260,7 +290,7 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
         </div>
 
         <select
-          value={groupFilter}
+          value={effectiveGroupFilter}
           onChange={(e) => setGroupFilter(e.target.value)}
           className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-sm text-slate-700 dark:text-slate-200 focus:border-indigo-500 focus:outline-none"
         >
@@ -273,12 +303,12 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
         </select>
 
         <select
-          value={poolFilter}
+          value={effectivePoolFilter}
           onChange={(e) => setPoolFilter(e.target.value)}
           className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-sm text-slate-700 dark:text-slate-200 max-w-[200px] focus:border-indigo-500 focus:outline-none"
         >
           <option value="all">Все пулы</option>
-          {pools.map((p) => (
+          {visiblePools.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
             </option>
@@ -299,9 +329,9 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
         </select>
 
         <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap px-1">
-          {filteredRules.length === rules.length
-            ? `Всего: ${rules.length}`
-            : `Показано: ${filteredRules.length} из ${rules.length}`}
+          {filteredRules.length === visibleRules.length
+            ? `Всего: ${visibleRules.length}`
+            : `Показано: ${filteredRules.length} из ${visibleRules.length}`}
         </span>
 
         <button
@@ -339,9 +369,11 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
               </tr>
             ) : (
               filteredRules.map((rule, idx) => {
-                const fullIndex = rules.indexOf(rule) + 1;
+                const fullIndex = visibleRules.indexOf(rule) + 1;
                 const src = resolveEndpoint(rule.source, pools);
                 const dst = resolveEndpoint(rule.destination, pools);
+                const isSrcHidden = Boolean(rule.source.poolId && hiddenPoolIds.has(rule.source.poolId));
+                const isDstHidden = Boolean(rule.destination.poolId && hiddenPoolIds.has(rule.destination.poolId));
                 const isActive = activeRuleId === rule.id;
                 const rowBg = isActive
                   ? 'bg-sky-100/90 dark:bg-sky-500/20 hover:bg-sky-200/80 dark:hover:bg-sky-500/30 border-l-4 border-l-sky-500 dark:border-l-sky-400 shadow-[inset_0_1px_0_0_rgba(14,165,233,0.45),inset_0_-1px_0_0_rgba(14,165,233,0.45)] dark:shadow-[inset_0_1px_0_0_rgba(56,189,248,0.5),inset_0_-1px_0_0_rgba(56,189,248,0.5)]'
@@ -372,8 +404,8 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
                       title={
                         isActive
                           ? 'Текущее проверяемое правило (кликните по строке, чтобы снять выделение)'
-                          : filteredRules.length !== rules.length
-                          ? `Позиция в общем списке: #${fullIndex} из ${rules.length} (кликните по строке, чтобы выделить)`
+                          : filteredRules.length !== visibleRules.length
+                          ? `Позиция в общем списке: #${fullIndex} из ${visibleRules.length} (кликните по строке, чтобы выделить)`
                           : `Правило #${idx + 1} (кликните по строке, чтобы выделить)`
                       }
                     >
@@ -389,13 +421,21 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
                     </td>
                     <td className={`py-2.5 px-3 align-top ${cellHover}`}>
                       <div
-                        className={`font-medium leading-snug ${
+                        className={`font-medium leading-snug flex items-center gap-1.5 ${
                           rule.ignored
                             ? 'line-through text-slate-400 dark:text-slate-500'
                             : 'text-slate-900 dark:text-slate-100'
                         }`}
                       >
-                        {src.title}
+                        <span>{src.title}</span>
+                        {isSrcHidden && (
+                          <span
+                            title="Скрытый пул — правило скроется при нажатии на кнопку с глазом"
+                            className="inline-flex shrink-0 text-slate-400 dark:text-slate-500"
+                          >
+                            <EyeOff className="w-3.5 h-3.5" />
+                          </span>
+                        )}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
                         {src.vlan !== '—' && (
@@ -421,13 +461,21 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
 
                     <td className={`py-2.5 px-3 align-top ${cellHover}`}>
                       <div
-                        className={`font-medium leading-snug ${
+                        className={`font-medium leading-snug flex items-center gap-1.5 ${
                           rule.ignored
                             ? 'line-through text-slate-400 dark:text-slate-500'
                             : 'text-slate-900 dark:text-slate-100'
                         }`}
                       >
-                        {dst.title}
+                        <span>{dst.title}</span>
+                        {isDstHidden && (
+                          <span
+                            title="Скрытый пул — правило скроется при нажатии на кнопку с глазом"
+                            className="inline-flex shrink-0 text-slate-400 dark:text-slate-500"
+                          >
+                            <EyeOff className="w-3.5 h-3.5" />
+                          </span>
+                        )}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
                         {dst.vlan !== '—' && (
@@ -714,13 +762,15 @@ export function MatrixView({ envId, pools, rules, groups, onChange, onAddGroup }
               <EndpointEditor
                 label="Откуда (Источник)"
                 value={editingRule.source}
-                pools={pools}
+                pools={visiblePools}
+                allPools={pools}
                 onChange={(source) => updateEndpointInRule('source', source)}
               />
               <EndpointEditor
                 label="Куда (Назначение)"
                 value={editingRule.destination}
-                pools={pools}
+                pools={visiblePools}
+                allPools={pools}
                 onChange={(destination) => updateEndpointInRule('destination', destination)}
               />
             </div>
@@ -877,14 +927,20 @@ function EndpointEditor({
   label,
   value,
   pools,
+  allPools,
   onChange,
 }: {
   label: string;
   value: EndpointRef;
   pools: DevicePool[];
+  allPools: DevicePool[];
   onChange: (next: EndpointRef) => void;
 }) {
-  const selectedPool = pools.find((p) => p.id === value.poolId);
+  const selectedPool = allPools.find((p) => p.id === value.poolId);
+  const selectablePools =
+    selectedPool && !pools.some((p) => p.id === selectedPool.id)
+      ? [selectedPool, ...pools]
+      : pools;
   const scope = getEffectiveScope(value);
 
   return (
@@ -907,7 +963,7 @@ function EndpointEditor({
           className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-indigo-500 focus:outline-none"
         >
           <option value="">— Без пула (произвольный адрес) —</option>
-          {pools.map((p) => (
+          {selectablePools.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name} {p.vlan ? `(${p.vlan})` : ''}
             </option>
