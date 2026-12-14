@@ -18,11 +18,13 @@ import {
   Moon,
   Eye,
   EyeOff,
+  Share2,
 } from 'lucide-react';
-import { ConnectivityRule, NetEnvironment } from './types';
+import { ConnectivityRule, NetEnvironment, NodePosition } from './types';
 import { BUILT_IN_ENVIRONMENTS, BUILT_IN_FILE_NAMES } from './data/citrixPreset';
 import { MatrixView } from './components/MatrixView';
 import { PoolsView } from './components/PoolsView';
+import { MapView } from './components/MapView';
 import { ExportView } from './components/ExportView';
 import { ConfirmModal } from './components/ConfirmModal';
 import { ImportConflict, ImportConflictModal } from './components/ImportConflictModal';
@@ -62,7 +64,7 @@ function generateEnvId(): string {
   return `env-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-type Tab = 'matrix' | 'pools' | 'export';
+type Tab = 'matrix' | 'pools' | 'map' | 'export';
 
 function loadInitialFileNames(): Record<string, string> {
   try {
@@ -347,6 +349,25 @@ export default function App() {
         return null;
       }
       const rawId = typeof parsed.id === 'string' ? parsed.id.trim() : '';
+      let parsedLayout: Record<string, NodePosition> | undefined;
+      if (parsed.layout && typeof parsed.layout === 'object' && !Array.isArray(parsed.layout)) {
+        const cleanLayout: Record<string, NodePosition> = {};
+        for (const [k, v] of Object.entries(parsed.layout)) {
+          if (
+            v &&
+            typeof v === 'object' &&
+            typeof (v as NodePosition).x === 'number' &&
+            typeof (v as NodePosition).y === 'number' &&
+            Number.isFinite((v as NodePosition).x) &&
+            Number.isFinite((v as NodePosition).y)
+          ) {
+            cleanLayout[k] = { x: (v as NodePosition).x, y: (v as NodePosition).y };
+          }
+        }
+        if (Object.keys(cleanLayout).length > 0) {
+          parsedLayout = cleanLayout;
+        }
+      }
       return {
         id: rawId || generateEnvId(),
         name: parsed.name || file.name.replace(/\.json$/i, ''),
@@ -357,6 +378,7 @@ export default function App() {
           : undefined,
         pools: parsed.pools,
         rules: parsed.rules,
+        layout: parsedLayout,
       };
     } catch {
       return null;
@@ -977,6 +999,12 @@ export default function App() {
               label={`Пулы и хосты (${visiblePools.length})`}
             />
             <TabButton
+              active={activeTab === 'map'}
+              onClick={() => setActiveTab('map')}
+              icon={<Share2 className="w-4 h-4" />}
+              label="Карта"
+            />
+            <TabButton
               active={activeTab === 'export'}
               onClick={() => setActiveTab('export')}
               icon={<FileOutput className="w-4 h-4" />}
@@ -1084,6 +1112,15 @@ export default function App() {
             hideHidden={hideHidden}
             onChange={(pools) => updateActiveEnv((env) => ({ ...env, pools }))}
             onAddGroup={handleAddGroup}
+          />
+        )}
+        {activeTab === 'map' && (
+          <MapView
+            env={visibleEnv}
+            savedLayout={activeEnv.layout}
+            groups={visibleGroups}
+            theme={theme}
+            onLayoutChange={(nextLayout) => updateActiveEnv((env) => ({ ...env, layout: nextLayout }))}
           />
         )}
         {activeTab === 'export' && (
