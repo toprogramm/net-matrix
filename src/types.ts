@@ -44,6 +44,11 @@ export interface ConnectivityRule {
   comment?: string;
 }
 
+export interface NodePosition {
+  x: number;
+  y: number;
+}
+
 export interface NetEnvironment {
   id: string;
   name: string;
@@ -52,4 +57,5 @@ export interface NetEnvironment {
   groups?: string[];
   pools: DevicePool[];
   rules: ConnectivityRule[];
+  layout?: Record<string, NodePosition>;
 }
