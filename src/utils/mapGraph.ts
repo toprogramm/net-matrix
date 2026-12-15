@@ -6,17 +6,20 @@ import {
   NodePosition,
   PoolKind,
 } from '../types';
+import { getEffectiveScope } from './export';
 
 export const NODE_WIDTH = 240;
 export const NODE_HEIGHT = 90;
-const COL_GAP = 150;
+const COL_GAP = 180;
 const ROW_GAP = 44;
+const POOL_GROUP_GAP = 48;
 const ORIGIN_X = 60;
 const ORIGIN_Y = 60;
 
 export type MapNodeKind = PoolKind | 'custom';
 export type EdgeStatus = 'verified' | 'done' | 'open' | 'ignored';
 export type MapStatusFilter = 'active' | 'all' | 'required' | 'verified';
+export type MapGranularity = 'pools' | 'hosts';
 
 export interface MapNode {
   id: string;
@@ -28,6 +31,11 @@ export interface MapNode {
   hostCount: number;
   hosts: DevicePool['hosts'];
   isCustom: boolean;
+  isHost?: boolean;
+  parentPoolId?: string;
+  parentPoolName?: string;
+  hostIp?: string;
+  hostNote?: string;
   hidden: boolean;
 }
 
@@ -49,10 +57,15 @@ export interface MapGraph {
 }
 
 export interface BuildGraphOptions {
+  granularity: MapGranularity;
   groupFilter: string;
   statusFilter: MapStatusFilter;
   showCustomEndpoints: boolean;
   hideIsolated: boolean;
+}
+
+function getHostNodeId(poolId: string, hostId: string): string {
+  return `host:${poolId}:${hostId}`;
 }
 
 function getCustomNodeId(ref: EndpointRef): string {
@@ -133,18 +146,41 @@ export function buildMapGraph(env: NetEnvironment, options: BuildGraphOptions): 
   const nodesMap = new Map<string, MapNode>();
 
   for (const pool of env.pools) {
-    nodesMap.set(pool.id, {
-      id: pool.id,
-      name: pool.name,
-      vlan: pool.vlan || '',
-      subnet: pool.subnet || '',
-      group: pool.group,
-      kind: pool.kind,
-      hostCount: pool.hosts.length,
-      hosts: pool.hosts,
-      isCustom: false,
-      hidden: Boolean(pool.hidden),
-    });
+    if (options.granularity === 'hosts' && pool.hosts.length > 0) {
+      for (const host of pool.hosts) {
+        const hostNodeId = getHostNodeId(pool.id, host.id);
+        nodesMap.set(hostNodeId, {
+          id: hostNodeId,
+          name: host.hostname?.trim() || host.ip,
+          vlan: pool.vlan || '',
+          subnet: host.ip,
+          group: pool.group,
+          kind: pool.kind,
+          hostCount: 0,
+          hosts: [host],
+          isCustom: false,
+          isHost: true,
+          parentPoolId: pool.id,
+          parentPoolName: pool.name,
+          hostIp: host.ip,
+          hostNote: host.note,
+          hidden: Boolean(pool.hidden),
+        });
+      }
+    } else {
+      nodesMap.set(pool.id, {
+        id: pool.id,
+        name: pool.name,
+        vlan: pool.vlan || '',
+        subnet: pool.subnet || '',
+        group: pool.group,
+        kind: pool.kind,
+        hostCount: pool.hosts.length,
+        hosts: pool.hosts,
+        isCustom: false,
+        hidden: Boolean(pool.hidden),
+      });
+    }
   }
 
   const filteredRules = env.rules.filter((rule) => {
@@ -157,11 +193,61 @@ export function buildMapGraph(env: NetEnvironment, options: BuildGraphOptions): 
 
   const edgeBuckets = new Map<string, { sourceId: string; targetId: string; rules: ConnectivityRule[] }>();
 
-  const resolveEndpointNodeId = (ref: EndpointRef): string | null => {
+  const resolveEndpointNodeIds = (ref: EndpointRef): string[] => {
     if (ref.poolId) {
-      return poolMap.has(ref.poolId) ? ref.poolId : null;
+      const pool = poolMap.get(ref.poolId);
+      if (!pool) return [];
+
+      if (options.granularity === 'pools' || pool.hosts.length === 0) {
+        return [pool.id];
+      }
+
+      // Host granularity for a pool with hosts
+      const scope = getEffectiveScope(ref);
+      if (scope === 'custom' && ref.customAddress?.trim()) {
+        const tokens = ref.customAddress
+          .split(',')
+          .map((t) => t.trim().toLowerCase())
+          .filter(Boolean);
+        const matchedHostIds: string[] = [];
+        for (const host of pool.hosts) {
+          const ipLower = host.ip.trim().toLowerCase();
+          const hnLower = (host.hostname || '').trim().toLowerCase();
+          if (tokens.some((t) => t === ipLower || (hnLower && t === hnLower))) {
+            matchedHostIds.push(getHostNodeId(pool.id, host.id));
+          }
+        }
+        if (matchedHostIds.length > 0) {
+          return matchedHostIds;
+        }
+        // Custom IP/FQDN inside a pool that doesn't match a listed host
+        if (options.showCustomEndpoints) {
+          const customId = `custom:${pool.id}:${ref.customAddress.trim().toLowerCase()}`;
+          if (!nodesMap.has(customId)) {
+            nodesMap.set(customId, {
+              id: customId,
+              name: ref.customAddress.trim(),
+              vlan: pool.vlan || '',
+              subnet: ref.customAddress.trim(),
+              group: pool.group,
+              kind: pool.kind,
+              hostCount: 0,
+              hosts: [],
+              isCustom: true,
+              isHost: true,
+              parentPoolId: pool.id,
+              parentPoolName: pool.name,
+              hidden: Boolean(pool.hidden),
+            });
+          }
+          return [customId];
+        }
+      }
+
+      return pool.hosts.map((h) => getHostNodeId(pool.id, h.id));
     }
-    if (!options.showCustomEndpoints) return null;
+
+    if (!options.showCustomEndpoints) return [];
     const customId = getCustomNodeId(ref);
     if (!nodesMap.has(customId)) {
       nodesMap.set(customId, {
@@ -176,20 +262,34 @@ export function buildMapGraph(env: NetEnvironment, options: BuildGraphOptions): 
         hidden: false,
       });
     }
-    return customId;
+    return [customId];
   };
 
   for (const rule of filteredRules) {
-    const sourceId = resolveEndpointNodeId(rule.source);
-    const targetId = resolveEndpointNodeId(rule.destination);
-    if (!sourceId || !targetId) continue;
+    const sourceIds = resolveEndpointNodeIds(rule.source);
+    const targetIds = resolveEndpointNodeIds(rule.destination);
+    if (sourceIds.length === 0 || targetIds.length === 0) continue;
 
-    const key = `${sourceId}-->${targetId}`;
-    const existing = edgeBuckets.get(key);
-    if (existing) {
-      existing.rules.push(rule);
-    } else {
-      edgeBuckets.set(key, { sourceId, targetId, rules: [rule] });
+    const isIntraPoolMultiHost =
+      options.granularity === 'hosts' &&
+      sourceIds.length > 1 &&
+      targetIds.length > 1 &&
+      rule.source.poolId &&
+      rule.source.poolId === rule.destination.poolId;
+
+    for (const sourceId of sourceIds) {
+      for (const targetId of targetIds) {
+        if (isIntraPoolMultiHost && sourceId === targetId) continue;
+        const key = `${sourceId}-->${targetId}`;
+        const existing = edgeBuckets.get(key);
+        if (existing) {
+          if (!existing.rules.includes(rule)) {
+            existing.rules.push(rule);
+          }
+        } else {
+          edgeBuckets.set(key, { sourceId, targetId, rules: [rule] });
+        }
+      }
     }
   }
 
@@ -237,39 +337,78 @@ export function buildMapGraph(env: NetEnvironment, options: BuildGraphOptions): 
  * - Right: external pools & custom endpoints
  */
 export function computeAutoLayout(nodes: MapNode[]): Record<string, NodePosition> {
-  const clients = nodes.filter((n) => n.kind === 'client');
-  const internals = nodes
-    .filter((n) => n.kind === 'internal')
-    .sort((a, b) => (a.group || 'я').localeCompare(b.group || 'я', 'ru') || a.name.localeCompare(b.name, 'ru'));
-  const externals = nodes.filter((n) => n.kind === 'external' || n.kind === 'custom');
+  const sortNodes = (list: MapNode[]) =>
+    [...list].sort(
+      (a, b) =>
+        (a.group || 'я').localeCompare(b.group || 'я', 'ru') ||
+        (a.parentPoolName || a.name).localeCompare(b.parentPoolName || b.name, 'ru') ||
+        a.name.localeCompare(b.name, 'ru')
+    );
+
+  const clients = sortNodes(nodes.filter((n) => n.kind === 'client'));
+  const internals = sortNodes(nodes.filter((n) => n.kind === 'internal'));
+  const externals = sortNodes(nodes.filter((n) => n.kind === 'external' || n.kind === 'custom'));
 
   const columns: MapNode[][] = [];
   if (clients.length > 0) columns.push(clients);
 
   if (internals.length > 0) {
-    // Split internal nodes into tidy columns of at most 5 items
-    const maxPerCol = internals.length <= 6 ? internals.length : Math.ceil(internals.length / Math.ceil(internals.length / 5));
-    for (let i = 0; i < internals.length; i += maxPerCol) {
-      columns.push(internals.slice(i, i + maxPerCol));
+    // Group by parentPoolId (or node.id) so hosts of the same pool stay in the same column
+    const poolClusters: MapNode[][] = [];
+    const clusterMap = new Map<string, MapNode[]>();
+    for (const node of internals) {
+      const key = node.parentPoolId || node.id;
+      let cluster = clusterMap.get(key);
+      if (!cluster) {
+        cluster = [];
+        clusterMap.set(key, cluster);
+        poolClusters.push(cluster);
+      }
+      cluster.push(node);
     }
+
+    const targetPerCol = internals.length <= 6 ? internals.length : Math.max(5, Math.ceil(internals.length / Math.ceil(internals.length / 6)));
+    let currentCol: MapNode[] = [];
+    for (const cluster of poolClusters) {
+      if (currentCol.length > 0 && currentCol.length + cluster.length > targetPerCol) {
+        columns.push(currentCol);
+        currentCol = [];
+      }
+      currentCol.push(...cluster);
+    }
+    if (currentCol.length > 0) columns.push(currentCol);
   }
 
   if (externals.length > 0) columns.push(externals);
 
-  const maxRows = Math.max(1, ...columns.map((c) => c.length));
-  const totalHeight = maxRows * NODE_HEIGHT + (maxRows - 1) * ROW_GAP;
+  const calcColHeight = (col: MapNode[]) => {
+    let h = 0;
+    col.forEach((node, idx) => {
+      if (idx > 0) {
+        const prev = col[idx - 1];
+        const samePool = Boolean(node.parentPoolId && node.parentPoolId === prev.parentPoolId);
+        h += samePool ? ROW_GAP - 12 : ROW_GAP + (node.isHost || prev.isHost ? POOL_GROUP_GAP : 0);
+      }
+      h += NODE_HEIGHT;
+    });
+    return h;
+  };
+
+  const totalHeight = Math.max(NODE_HEIGHT, ...columns.map(calcColHeight));
 
   const positions: Record<string, NodePosition> = {};
   columns.forEach((col, colIdx) => {
-    const colHeight = col.length * NODE_HEIGHT + (col.length - 1) * ROW_GAP;
-    const startY = ORIGIN_Y + Math.round((totalHeight - colHeight) / 2);
+    const colHeight = calcColHeight(col);
+    let y = ORIGIN_Y + Math.round((totalHeight - colHeight) / 2);
     const x = ORIGIN_X + colIdx * (NODE_WIDTH + COL_GAP);
 
-    col.forEach((node, rowIdx) => {
-      positions[node.id] = {
-        x,
-        y: startY + rowIdx * (NODE_HEIGHT + ROW_GAP),
-      };
+    col.forEach((node, idx) => {
+      if (idx > 0) {
+        const prev = col[idx - 1];
+        const samePool = Boolean(node.parentPoolId && node.parentPoolId === prev.parentPoolId);
+        y += NODE_HEIGHT + (samePool ? ROW_GAP - 12 : ROW_GAP + (node.isHost || prev.isHost ? POOL_GROUP_GAP : 0));
+      }
+      positions[node.id] = { x, y };
     });
   });
 

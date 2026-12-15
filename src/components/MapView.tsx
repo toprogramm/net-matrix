@@ -12,6 +12,9 @@ import {
   Globe,
   Crosshair,
   EyeOff,
+  Layers,
+  Cpu,
+  GripHorizontal,
 } from 'lucide-react';
 import { NetEnvironment, NodePosition } from '../types';
 import {
@@ -19,6 +22,7 @@ import {
   computeAutoLayout,
   EdgeStatus,
   MapEdge,
+  MapGranularity,
   MapNode,
   MapNodeKind,
   MapStatusFilter,
@@ -95,6 +99,29 @@ const NODE_ACCENT: Record<
     headerBg: 'fill-slate-500',
     badgeText: 'text-slate-600 dark:text-slate-300',
     label: 'Адрес',
+  },
+};
+
+const FRAME_ACCENT: Record<MapNodeKind, { box: string; header: string; text: string }> = {
+  internal: {
+    box: 'fill-indigo-50/45 dark:fill-indigo-950/25 stroke-indigo-300/80 dark:stroke-indigo-700/70',
+    header: 'fill-indigo-100/80 dark:fill-indigo-900/50',
+    text: 'text-indigo-800 dark:text-indigo-200',
+  },
+  client: {
+    box: 'fill-amber-50/45 dark:fill-amber-950/20 stroke-amber-300/80 dark:stroke-amber-700/70',
+    header: 'fill-amber-100/80 dark:fill-amber-900/45',
+    text: 'text-amber-800 dark:text-amber-200',
+  },
+  external: {
+    box: 'fill-emerald-50/45 dark:fill-emerald-950/20 stroke-emerald-300/80 dark:stroke-emerald-700/70',
+    header: 'fill-emerald-100/80 dark:fill-emerald-900/45',
+    text: 'text-emerald-800 dark:text-emerald-200',
+  },
+  custom: {
+    box: 'fill-slate-100/55 dark:fill-slate-900/40 stroke-slate-300/80 dark:stroke-slate-700/80',
+    header: 'fill-slate-200/70 dark:fill-slate-800/70',
+    text: 'text-slate-700 dark:text-slate-200',
   },
 };
 
@@ -210,6 +237,7 @@ function computeEdgeGeometry(
 }
 
 export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewProps) {
+  const [granularity, setGranularity] = useState<MapGranularity>('pools');
   const [groupFilter, setGroupFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<MapStatusFilter>('active');
   const [showCustomEndpoints, setShowCustomEndpoints] = useState(true);
@@ -232,6 +260,15 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
         origPos: NodePosition;
         moved: boolean;
       }
+    | {
+        mode: 'drag-group';
+        poolId: string;
+        nodeIds: string[];
+        startX: number;
+        startY: number;
+        origPositions: Record<string, NodePosition>;
+        moved: boolean;
+      }
     | null
   >(null);
 
@@ -241,12 +278,13 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
   const graph = useMemo(
     () =>
       buildMapGraph(env, {
+        granularity,
         groupFilter: effectiveGroupFilter,
         statusFilter,
         showCustomEndpoints,
         hideIsolated,
       }),
-    [env, effectiveGroupFilter, statusFilter, showCustomEndpoints, hideIsolated]
+    [env, granularity, effectiveGroupFilter, statusFilter, showCustomEndpoints, hideIsolated]
   );
 
   const resolvedPositions = useMemo(
@@ -294,16 +332,17 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
     [graph.nodes, resolvedPositions]
   );
 
-  // Fit to view when switching environment
-  const lastFittedEnvRef = useRef<string | null>(null);
+  // Fit to view when switching environment or granularity (pools <-> hosts)
+  const lastFittedKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (lastFittedEnvRef.current !== env.id) {
-      lastFittedEnvRef.current = env.id;
+    const fitKey = `${env.id}:${granularity}`;
+    if (lastFittedKeyRef.current !== fitKey) {
+      lastFittedKeyRef.current = fitKey;
       setSelection(null);
       const frame = requestAnimationFrame(() => fitToView());
       return () => cancelAnimationFrame(frame);
     }
-  }, [env.id, fitToView]);
+  }, [env.id, granularity, fitToView]);
 
   const handleAutoLayout = () => {
     const fresh = computeAutoLayout(graph.nodes);
@@ -317,10 +356,11 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
 
   const handleExportDrawio = () => {
     const xml = generateDrawioXml(env, graph, positions, {
-      includeHosts: includeHostsInDrawio,
+      includeHosts: granularity === 'pools' && includeHostsInDrawio,
     });
     const safeBase = env.name.toLowerCase().replace(/[^a-z0-9а-яё]+/gi, '-') || 'netmatrix';
-    downloadTextFile(`${safeBase}.drawio`, xml, 'application/xml;charset=utf-8');
+    const suffix = granularity === 'hosts' ? '-hosts' : '';
+    downloadTextFile(`${safeBase}${suffix}.drawio`, xml, 'application/xml;charset=utf-8');
   };
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
@@ -345,7 +385,7 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
   const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return;
     const target = e.target as Element | null;
-    if (target?.closest('[data-map-node="true"], [data-map-edge="true"]')) return;
+    if (target?.closest('[data-map-node="true"], [data-map-edge="true"], [data-map-frame="true"]')) return;
 
     interactionRef.current = {
       mode: 'pan',
@@ -355,6 +395,29 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
       origPanY: pan.y,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePoolFramePointerDown = (
+    e: React.PointerEvent<SVGGElement>,
+    poolId: string,
+    nodeIds: string[]
+  ) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const origPositions: Record<string, NodePosition> = {};
+    for (const id of nodeIds) {
+      origPositions[id] = positions[id] || { x: 60, y: 60 };
+    }
+    interactionRef.current = {
+      mode: 'drag-group',
+      poolId,
+      nodeIds,
+      startX: e.clientX,
+      startY: e.clientY,
+      origPositions,
+      moved: false,
+    };
+    svgRef.current?.setPointerCapture(e.pointerId);
   };
 
   const handleNodePointerDown = (e: React.PointerEvent<SVGGElement>, nodeId: string) => {
@@ -389,6 +452,22 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
     if (!act.moved && Math.hypot(dx, dy) < 3) return;
     act.moved = true;
 
+    if (act.mode === 'drag-group') {
+      const snapDx = Math.round(dx / 10) * 10;
+      const snapDy = Math.round(dy / 10) * 10;
+      setDragPositions((prev) => {
+        const next: Record<string, NodePosition> = { ...(prev || resolvedPositions) };
+        for (const id of act.nodeIds) {
+          const orig = act.origPositions[id];
+          if (orig) {
+            next[id] = { x: orig.x + snapDx, y: orig.y + snapDy };
+          }
+        }
+        return next;
+      });
+      return;
+    }
+
     const nextPos: NodePosition = {
       x: Math.round((act.origPos.x + dx) / 10) * 10,
       y: Math.round((act.origPos.y + dy) / 10) * 10,
@@ -413,6 +492,20 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
       const moved = Math.hypot(e.clientX - act.startX, e.clientY - act.startY) > 4;
       if (!moved) {
         setSelection(null);
+      }
+      return;
+    }
+
+    if (act.mode === 'drag-group') {
+      if (act.moved && dragPositions) {
+        const merged: Record<string, NodePosition> = {
+          ...(savedLayout || {}),
+          ...dragPositions,
+        };
+        setDragPositions(null);
+        onLayoutChange(merged);
+      } else {
+        setDragPositions(null);
       }
       return;
     }
@@ -467,29 +560,118 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
     selection?.type === 'edge' ? graph.edges.find((e) => e.id === selection.id) || null : null;
 
   const selectedNodeEdges = useMemo(() => {
-    if (!selectedNode) return { outgoing: [] as MapEdge[], incoming: [] as MapEdge[] };
-    return {
-      outgoing: graph.edges.filter((e) => e.sourceId === selectedNode.id),
-      incoming: graph.edges.filter((e) => e.targetId === selectedNode.id && e.sourceId !== selectedNode.id),
-    };
+    if (!selectedNode) return { outgoing: [] as MapEdge[], incoming: [] as MapEdge[], outRules: 0, inRules: 0 };
+    const outgoing = graph.edges.filter((e) => e.sourceId === selectedNode.id);
+    const incoming = graph.edges.filter((e) => e.targetId === selectedNode.id);
+    const outRules = outgoing.reduce((sum, e) => sum + e.rules.length, 0);
+    const inRules = incoming.reduce((sum, e) => sum + e.rules.length, 0);
+    return { outgoing, incoming, outRules, inRules };
   }, [selectedNode, graph.edges]);
 
-  const nodeConnectionCount = useMemo(() => {
-    const counts = new Map<string, number>();
+  const nodeConnectionStats = useMemo(() => {
+    const stats = new Map<string, { outEdges: number; inEdges: number; outRules: number; inRules: number }>();
+    const ensure = (id: string) => {
+      let item = stats.get(id);
+      if (!item) {
+        item = { outEdges: 0, inEdges: 0, outRules: 0, inRules: 0 };
+        stats.set(id, item);
+      }
+      return item;
+    };
     for (const edge of graph.edges) {
-      counts.set(edge.sourceId, (counts.get(edge.sourceId) || 0) + edge.rules.length);
-      if (edge.targetId !== edge.sourceId) {
-        counts.set(edge.targetId, (counts.get(edge.targetId) || 0) + edge.rules.length);
+      const src = ensure(edge.sourceId);
+      src.outEdges += 1;
+      src.outRules += edge.rules.length;
+
+      const dst = ensure(edge.targetId);
+      dst.inEdges += 1;
+      dst.inRules += edge.rules.length;
+    }
+    return stats;
+  }, [graph.edges]);
+
+  // Dynamic pool bounding frames in host granularity mode
+  const poolFrames = useMemo(() => {
+    if (granularity !== 'hosts') return [];
+    const grouped = new Map<
+      string,
+      {
+        poolId: string;
+        name: string;
+        vlan: string;
+        kind: MapNodeKind;
+        minX: number;
+        minY: number;
+        maxX: number;
+        maxY: number;
+        nodeIds: string[];
+      }
+    >();
+
+    for (const node of graph.nodes) {
+      if (!node.isHost || !node.parentPoolId) continue;
+      const pos = positions[node.id];
+      if (!pos) continue;
+      const existing = grouped.get(node.parentPoolId);
+      if (existing) {
+        existing.minX = Math.min(existing.minX, pos.x);
+        existing.minY = Math.min(existing.minY, pos.y);
+        existing.maxX = Math.max(existing.maxX, pos.x + NODE_WIDTH);
+        existing.maxY = Math.max(existing.maxY, pos.y + NODE_HEIGHT);
+        existing.nodeIds.push(node.id);
+      } else {
+        grouped.set(node.parentPoolId, {
+          poolId: node.parentPoolId,
+          name: node.parentPoolName || node.parentPoolId,
+          vlan: node.vlan,
+          kind: node.kind,
+          minX: pos.x,
+          minY: pos.y,
+          maxX: pos.x + NODE_WIDTH,
+          maxY: pos.y + NODE_HEIGHT,
+          nodeIds: [node.id],
+        });
       }
     }
-    return counts;
-  }, [graph.edges]);
+
+    return Array.from(grouped.values());
+  }, [granularity, graph.nodes, positions]);
 
   return (
     <div className="space-y-3">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-xs">
         <div className="flex flex-wrap items-center gap-2">
+          {/* Granularity toggle: Pools vs Hosts */}
+          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 p-0.5">
+            <button
+              type="button"
+              onClick={() => setGranularity('pools')}
+              title="Показать связи между пулами"
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                granularity === 'pools'
+                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              Пулы
+            </button>
+            <button
+              type="button"
+              onClick={() => setGranularity('hosts')}
+              title="Раскрыть пулы на отдельные хосты и показать связи между машинами"
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                granularity === 'hosts'
+                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              <Cpu className="w-3.5 h-3.5" />
+              Хосты
+            </button>
+          </div>
+
           <select
             value={effectiveGroupFilter}
             onChange={(e) => setGroupFilter(e.target.value)}
@@ -577,18 +759,20 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
             Автораскладка
           </button>
 
-          <label
-            title="Включать список IP/hostname хостов внутри блоков при экспорте в draw.io"
-            className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none px-1"
-          >
-            <input
-              type="checkbox"
-              checked={includeHostsInDrawio}
-              onChange={(e) => setIncludeHostsInDrawio(e.target.checked)}
-              className="rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500"
-            />
-            Хосты в draw.io
-          </label>
+          {granularity === 'pools' && (
+            <label
+              title="Включать список IP/hostname хостов внутри блоков при экспорте в draw.io"
+              className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none px-1"
+            >
+              <input
+                type="checkbox"
+                checked={includeHostsInDrawio}
+                onChange={(e) => setIncludeHostsInDrawio(e.target.checked)}
+                className="rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500"
+              />
+              Хосты в draw.io
+            </label>
+          )}
 
           <button
             type="button"
@@ -649,6 +833,64 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
               <rect width="100%" height="100%" fill="url(#map-dot-grid)" />
 
               <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
+                {/* Pool group frames in Hosts mode (draggable as a whole pool) */}
+                {poolFrames.map((frame) => {
+                  const padX = 16;
+                  const headerH = 32;
+                  const padTop = headerH + 10;
+                  const padBottom = 16;
+                  const fx = frame.minX - padX;
+                  const fy = frame.minY - padTop;
+                  const fw = frame.maxX - frame.minX + padX * 2;
+                  const fh = frame.maxY - frame.minY + padTop + padBottom;
+                  const frameAccent = FRAME_ACCENT[frame.kind] || FRAME_ACCENT.internal;
+                  const isFrameHighlighted =
+                    !selection || frame.nodeIds.some((id) => highlightedNodeIds.has(id));
+
+                  return (
+                    <g
+                      key={`frame-${frame.poolId}`}
+                      data-map-frame="true"
+                      onPointerDown={(e) => handlePoolFramePointerDown(e, frame.poolId, frame.nodeIds)}
+                      className="cursor-grab active:cursor-grabbing select-none transition-opacity duration-150"
+                      style={{ opacity: isFrameHighlighted ? 1 : 0.2 }}
+                    >
+                      <title>Перетащите рамку или заголовок, чтобы переместить весь пул целиком</title>
+                      <rect
+                        x={fx}
+                        y={fy}
+                        width={fw}
+                        height={fh}
+                        rx={14}
+                        className={frameAccent.box}
+                        strokeWidth={1.4}
+                        strokeDasharray="6 4"
+                      />
+                      {/* Header strip */}
+                      <path
+                        d={`M ${fx + 14} ${fy} H ${fx + fw - 14} Q ${fx + fw} ${fy} ${fx + fw} ${fy + 14} V ${fy + headerH} H ${fx} V ${fy + 14} Q ${fx} ${fy} ${fx + 14} ${fy} Z`}
+                        className={frameAccent.header}
+                      />
+                      <foreignObject x={fx + 8} y={fy} width={Math.max(40, fw - 16)} height={headerH}>
+                        <div className="h-full flex items-center justify-between gap-2 pointer-events-none select-none overflow-hidden">
+                          <div className={`flex items-center gap-1.5 min-w-0 text-[11px] font-semibold ${frameAccent.text}`}>
+                            <GripHorizontal className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                            <span className="truncate">{frame.name}</span>
+                            {frame.vlan && (
+                              <span className="shrink-0 rounded bg-white/70 dark:bg-slate-900/60 px-1.5 py-0.2 font-mono text-[10px] font-medium">
+                                {frame.vlan}
+                              </span>
+                            )}
+                          </div>
+                          <span className="shrink-0 text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                            {frame.nodeIds.length} хост.
+                          </span>
+                        </div>
+                      </foreignObject>
+                    </g>
+                  );
+                })}
+
                 {/* Edges */}
                 {graph.edges.map((edge) => {
                   const srcPos = positions[edge.sourceId];
@@ -722,7 +964,12 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
                   const accent = NODE_ACCENT[node.kind] || NODE_ACCENT.internal;
                   const isHighlighted = !selection || highlightedNodeIds.has(node.id);
                   const isSelected = selection?.type === 'node' && selection.id === node.id;
-                  const connCount = nodeConnectionCount.get(node.id) || 0;
+                  const connStats = nodeConnectionStats.get(node.id) || {
+                    outEdges: 0,
+                    inEdges: 0,
+                    outRules: 0,
+                    inRules: 0,
+                  };
 
                   return (
                     <g
@@ -791,11 +1038,21 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
                             </div>
                             <div className="flex items-center justify-between text-[10px] text-slate-400 dark:text-slate-500">
                               <span className="truncate">
-                                {node.group || accent.label}
-                                {node.hostCount > 0 ? ` · ${node.hostCount} хост.` : ''}
+                                {node.isHost
+                                  ? node.hostNote || node.parentPoolName || accent.label
+                                  : `${node.group || accent.label}${
+                                      node.hostCount > 0 ? ` · ${node.hostCount} хост.` : ''
+                                    }`}
                               </span>
-                              <span className="shrink-0 font-mono text-slate-500 dark:text-slate-400">
-                                {connCount} св.
+                              <span className="shrink-0 inline-flex items-center gap-1.5 font-mono text-slate-500 dark:text-slate-400">
+                                {connStats.outEdges === 0 && connStats.inEdges === 0 ? (
+                                  '—'
+                                ) : (
+                                  <>
+                                    <span>↑{connStats.outEdges}</span>
+                                    <span>↓{connStats.inEdges}</span>
+                                  </>
+                                )}
                               </span>
                             </div>
                           </div>
@@ -842,11 +1099,18 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
                 {selectedNode ? (
                   <>
                     <div className="text-xs font-medium text-slate-400 dark:text-slate-500 uppercase tracking-wide">
-                      Пул устройств
+                      {selectedNode.isHost
+                        ? `Хост · ${selectedNode.parentPoolName || 'Пул'}`
+                        : 'Пул устройств'}
                     </div>
                     <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                       {selectedNode.name}
                     </h3>
+                    {selectedNode.hostNote && (
+                      <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                        {selectedNode.hostNote}
+                      </div>
+                    )}
                     <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] font-mono text-slate-600 dark:text-slate-300">
                       {selectedNode.vlan && (
                         <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5">
@@ -914,7 +1178,7 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
 
             {selectedNode && (
               <div className="space-y-3 text-xs">
-                {selectedNode.hosts.length > 0 && (
+                {!selectedNode.isHost && selectedNode.hosts.length > 0 && (
                   <div className="space-y-1">
                     <div className="font-semibold text-slate-600 dark:text-slate-300">
                       Хосты ({selectedNode.hosts.length})
@@ -934,7 +1198,8 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
 
                 <div className="space-y-1.5">
                   <div className="font-semibold text-slate-600 dark:text-slate-300">
-                    Исходящие ({selectedNodeEdges.outgoing.length})
+                    Исходящие ({selectedNodeEdges.outgoing.length}
+                    {selectedNodeEdges.outRules > 0 ? ` · ${selectedNodeEdges.outRules} прав.` : ''})
                   </div>
                   {selectedNodeEdges.outgoing.length === 0 ? (
                     <div className="text-slate-400 dark:text-slate-500">Нет исходящих связей</div>
@@ -962,7 +1227,8 @@ export function MapView({ env, savedLayout, groups, onLayoutChange }: MapViewPro
 
                 <div className="space-y-1.5">
                   <div className="font-semibold text-slate-600 dark:text-slate-300">
-                    Входящие ({selectedNodeEdges.incoming.length})
+                    Входящие ({selectedNodeEdges.incoming.length}
+                    {selectedNodeEdges.inRules > 0 ? ` · ${selectedNodeEdges.inRules} прав.` : ''})
                   </div>
                   {selectedNodeEdges.incoming.length === 0 ? (
                     <div className="text-slate-400 dark:text-slate-500">Нет входящих связей</div>

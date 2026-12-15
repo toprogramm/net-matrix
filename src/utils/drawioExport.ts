@@ -56,14 +56,20 @@ function buildNodeLabelHtml(node: MapNode, includeHosts: boolean): { html: strin
     );
   }
 
-  if (node.group) {
+  if (node.isHost && node.parentPoolName) {
+    lines.push(
+      `<div style="font-size:10px;color:#64748b;margin-top:3px;">Пул: ${escapeHtml(node.parentPoolName)}${
+        node.hostNote ? ` · ${escapeHtml(node.hostNote)}` : ''
+      }</div>`
+    );
+  } else if (node.group) {
     lines.push(
       `<div style="font-size:10px;color:#64748b;margin-top:3px;">Группа: ${escapeHtml(node.group)}</div>`
     );
   }
 
   let height = NODE_HEIGHT;
-  if (includeHosts && node.hosts.length > 0) {
+  if (!node.isHost && includeHosts && node.hosts.length > 0) {
     const shown = node.hosts.slice(0, 12);
     const hostLines = shown.map((h) =>
       h.hostname
@@ -77,7 +83,7 @@ function buildNodeLabelHtml(node: MapNode, includeHosts: boolean): { html: strin
       `<div style="font-size:10px;color:#334155;font-family:monospace;margin-top:6px;border-top:1px solid #cbd5e1;padding-top:4px;">${hostLines.join('<br/>')}</div>`
     );
     height = NODE_HEIGHT + 16 + hostLines.length * 14;
-  } else if (node.hostCount > 0) {
+  } else if (!node.isHost && node.hostCount > 0) {
     lines.push(
       `<div style="font-size:10px;color:#64748b;margin-top:3px;">Хостов: ${node.hostCount}</div>`
     );
