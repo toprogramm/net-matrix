@@ -35,20 +35,6 @@ interface MatrixViewProps {
 type StatusFilter = 'all' | 'active' | 'todo' | 'unverified' | 'ready' | 'ignored';
 
 const PROTOCOLS: Protocol[] = ['TCP', 'UDP', 'TCP+UDP', 'ICMP', 'ANY'];
-const ACTIVE_RULE_STORAGE_KEY = 'netmatrix_active_rule_v1';
-
-function loadActiveRuleMap(): Record<string, string> {
-  try {
-    const raw = localStorage.getItem(ACTIVE_RULE_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') return parsed;
-    }
-  } catch {
-    // ignore
-  }
-  return {};
-}
 
 export function MatrixView({ envId, pools, rules, groups, hideHidden, onChange, onAddGroup }: MatrixViewProps) {
   const [search, setSearch] = useState('');
@@ -61,7 +47,7 @@ export function MatrixView({ envId, pools, rules, groups, hideHidden, onChange, 
   const [groupTouchedManually, setGroupTouchedManually] = useState(false);
   const [checkingRule, setCheckingRule] = useState<ConnectivityRule | null>(null);
   const [deletingRule, setDeletingRule] = useState<ConnectivityRule | null>(null);
-  const [activeRuleMap, setActiveRuleMap] = useState<Record<string, string>>(loadActiveRuleMap);
+  const [activeRuleMap, setActiveRuleMap] = useState<Record<string, string>>({});
   const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
 
   const activeRuleId = activeRuleMap[envId] || null;
@@ -73,11 +59,6 @@ export function MatrixView({ envId, pools, rules, groups, hideHidden, onChange, 
         next[envId] = ruleId;
       } else {
         delete next[envId];
-      }
-      try {
-        localStorage.setItem(ACTIVE_RULE_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
       }
       return next;
     });

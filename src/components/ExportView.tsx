@@ -1,25 +1,26 @@
 import { useState } from 'react';
-import { Copy, Check, FileSpreadsheet, Printer, FileJson, Filter, List } from 'lucide-react';
+import { Check, FileSpreadsheet, Printer, FileJson, Filter, List, Lock } from 'lucide-react';
 import { NetEnvironment } from '../types';
 import {
   copyToClipboard,
   downloadTextFile,
   generateCsvReport,
-  generateMarkdownReport,
   resolveEndpoint,
 } from '../utils/export';
+import { normalizeEnvironmentForSave } from '../utils/envSchema';
 import { TokenList } from './TokenList';
 
 interface ExportViewProps {
   env: NetEnvironment;
-  onExportJson: () => void;
+  fullEnv: NetEnvironment;
+  onSaveEnc: () => void;
 }
 
 type ExportScope = 'required' | 'all';
 
-export function ExportView({ env, onExportJson }: ExportViewProps) {
+export function ExportView({ env, fullEnv, onSaveEnc }: ExportViewProps) {
   const [scope, setScope] = useState<ExportScope>('required');
-  const [copied, setCopied] = useState(false);
+  const [copiedJson, setCopiedJson] = useState(false);
 
   const requiredRules = env.rules.filter((r) => !r.ignored && !r.verified);
   const allRules = env.rules;
@@ -29,11 +30,11 @@ export function ExportView({ env, onExportJson }: ExportViewProps) {
 
   const safeBaseName = env.name.toLowerCase().replace(/[^a-z0-9а-яё]+/gi, '-');
 
-  const copyMarkdown = async () => {
-    const md = generateMarkdownReport(activeEnv);
-    await copyToClipboard(md);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const copyJson = async () => {
+    const normalized = normalizeEnvironmentForSave(fullEnv);
+    await copyToClipboard(JSON.stringify(normalized, null, 2));
+    setCopiedJson(true);
+    setTimeout(() => setCopiedJson(false), 2000);
   };
 
   const downloadRequiredCsv = () => {
@@ -97,13 +98,6 @@ export function ExportView({ env, onExportJson }: ExportViewProps) {
             Матрица ({allRules.length})
           </button>
           <button
-            onClick={copyMarkdown}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-500 cursor-pointer"
-          >
-            {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-            {copied ? 'Скопировано!' : 'Markdown'}
-          </button>
-          <button
             onClick={() => window.print()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/80 cursor-pointer"
           >
@@ -111,11 +105,24 @@ export function ExportView({ env, onExportJson }: ExportViewProps) {
             PDF
           </button>
           <button
-            onClick={onExportJson}
+            onClick={() => void copyJson()}
+            title="Скопировать полный JSON окружения в буфер обмена (без сохранения открытого файла на диск)"
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/80 cursor-pointer"
           >
-            <FileJson className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-            JSON
+            {copiedJson ? (
+              <Check className="w-4 h-4 text-emerald-500" />
+            ) : (
+              <FileJson className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+            )}
+            {copiedJson ? 'JSON скопирован!' : 'Копировать JSON'}
+          </button>
+          <button
+            onClick={onSaveEnc}
+            title="Сохранить зашифрованный файл окружения (.enc)"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/80 cursor-pointer"
+          >
+            <Lock className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            Сохранить .enc
           </button>
         </div>
       </div>

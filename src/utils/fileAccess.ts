@@ -22,13 +22,28 @@ export interface FileSystemFileHandleLike {
 export interface FileSystemDirectoryHandleLike {
   kind: 'directory';
   name: string;
-  values(): AsyncIterable<FileSystemFileHandleLike | { kind: 'directory'; name: string }>;
+  values(): AsyncIterable<FileSystemFileHandleLike | FileSystemDirectoryHandleLike>;
   getFileHandle(
     name: string,
     options?: { create?: boolean }
   ): Promise<FileSystemFileHandleLike>;
   queryPermission?(desc?: PermissionDescriptorLike): Promise<PermissionStateLike>;
   requestPermission?(desc?: PermissionDescriptorLike): Promise<PermissionStateLike>;
+}
+
+export interface SessionFolderEntry {
+  relativePath: string;
+  name: string;
+  folder: string;
+  ext: 'enc' | 'json';
+  file?: File;
+  handle?: FileSystemFileHandleLike;
+}
+
+export interface SessionFolder {
+  rootName: string;
+  dirHandle?: FileSystemDirectoryHandleLike;
+  entries: SessionFolderEntry[];
 }
 
 interface PickerWindow extends Window {
@@ -45,16 +60,41 @@ interface PickerWindow extends Window {
   }) => Promise<FileSystemDirectoryHandleLike>;
 }
 
-const JSON_TYPES = [
+const ENV_OPEN_TYPES = [
   {
-    description: 'NetMatrix JSON Config',
-    accept: { 'application/json': ['.json'] },
+    description: 'NetMatrix Environment (.enc, .json)',
+    accept: { 'application/json': ['.enc', '.json'] },
   },
 ];
 
-async function ensureWritePermission(
-  handle: FileSystemFileHandleLike | FileSystemDirectoryHandleLike
-): Promise<boolean> {
+const ENC_SAVE_TYPES = [
+  {
+    description: 'NetMatrix Encrypted Environment (.enc)',
+    accept: { 'application/json': ['.enc'] },
+  },
+];
+
+const IGNORED_DIRS = new Set(['.git', 'node_modules', '.vscode', '.idea']);
+
+function getSupportedExt(fileName: string): 'enc' | 'json' | null {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.enc')) return 'enc';
+  if (lower.endsWith('.json')) return 'json';
+  return null;
+}
+
+function sortEntries(entries: SessionFolderEntry[]): SessionFolderEntry[] {
+  return [...entries].sort((a, b) => {
+    if (a.folder !== b.folder) {
+      if (!a.folder) return -1;
+      if (!b.folder) return 1;
+      return a.folder.localeCompare(b.folder, 'ru');
+    }
+    return a.name.localeCompare(b.name, 'ru');
+  });
+}
+
+async function ensureWritePermission(handle: FileSystemFileHandleLike): Promise<boolean> {
   try {
     if (typeof handle.queryPermission === 'function') {
       const current = await handle.queryPermission({ mode: 'readwrite' });
@@ -70,7 +110,7 @@ async function ensureWritePermission(
   }
 }
 
-export async function pickJsonFileWithHandle(): Promise<
+export async function pickEnvFileWithHandle(): Promise<
   { file: File; handle: FileSystemFileHandleLike } | null | 'unsupported'
 > {
   const win = window as PickerWindow;
@@ -80,7 +120,7 @@ export async function pickJsonFileWithHandle(): Promise<
   try {
     const [handle] = await win.showOpenFilePicker({
       multiple: false,
-      types: JSON_TYPES,
+      types: ENV_OPEN_TYPES,
     });
     if (!handle) return null;
     const file = await handle.getFile();
@@ -111,37 +151,92 @@ export async function pickDirectoryHandle(): Promise<
   }
 }
 
-export async function readJsonFilesFromDirectory(
-  dirHandle: FileSystemDirectoryHandleLike
-): Promise<{ file: File; handle: FileSystemFileHandleLike }[]> {
-  const results: { file: File; handle: FileSystemFileHandleLike }[] = [];
+async function walkDirectory(
+  dirHandle: FileSystemDirectoryHandleLike,
+  prefix: string,
+  acc: SessionFolderEntry[]
+): Promise<void> {
   for await (const entry of dirHandle.values()) {
-    if (entry.kind === 'file' && entry.name.toLowerCase().endsWith('.json')) {
-      const fileHandle = entry as FileSystemFileHandleLike;
-      const file = await fileHandle.getFile();
-      results.push({ file, handle: fileHandle });
+    if (entry.kind === 'directory') {
+      if (IGNORED_DIRS.has(entry.name)) continue;
+      const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+      await walkDirectory(entry, nextPrefix, acc);
+    } else {
+      const ext = getSupportedExt(entry.name);
+      if (!ext) continue;
+      const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
+      acc.push({
+        relativePath,
+        name: entry.name,
+        folder: prefix,
+        ext,
+        handle: entry,
+      });
     }
   }
-  return results;
 }
 
-export async function saveJsonInDirectory(
-  dirHandle: FileSystemDirectoryHandleLike,
-  fileName: string,
-  content: string
-): Promise<FileSystemFileHandleLike | null> {
-  try {
-    const permitted = await ensureWritePermission(dirHandle);
-    if (!permitted) return null;
-    const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
-    const ok = await saveJsonToHandle(fileHandle, content);
-    return ok ? fileHandle : null;
-  } catch {
-    return null;
+export async function scanDirectoryHandle(
+  dirHandle: FileSystemDirectoryHandleLike
+): Promise<SessionFolder> {
+  const entries: SessionFolderEntry[] = [];
+  await walkDirectory(dirHandle, '', entries);
+  return {
+    rootName: dirHandle.name,
+    dirHandle,
+    entries: sortEntries(entries),
+  };
+}
+
+export function buildSessionFolderFromFileList(files: FileList): SessionFolder | null {
+  const entries: SessionFolderEntry[] = [];
+  let rootName = 'Выбранная папка';
+
+  for (const file of Array.from(files)) {
+    const ext = getSupportedExt(file.name);
+    if (!ext) continue;
+
+    const rawRel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+    const parts = rawRel.split('/').filter(Boolean);
+    if (parts.length > 1) {
+      rootName = parts[0];
+      const innerParts = parts.slice(1);
+      if (innerParts.some((p) => IGNORED_DIRS.has(p))) continue;
+      const name = innerParts[innerParts.length - 1];
+      const folder = innerParts.slice(0, -1).join('/');
+      const relativePath = innerParts.join('/');
+      entries.push({ relativePath, name, folder, ext, file });
+    } else {
+      entries.push({
+        relativePath: file.name,
+        name: file.name,
+        folder: '',
+        ext,
+        file,
+      });
+    }
   }
+
+  return {
+    rootName,
+    entries: sortEntries(entries),
+  };
 }
 
-export async function saveJsonToHandle(
+export async function readSessionFolderEntryFile(
+  entry: SessionFolderEntry
+): Promise<{ file: File; handle?: FileSystemFileHandleLike }> {
+  if (entry.handle) {
+    const file = await entry.handle.getFile();
+    return { file, handle: entry.handle };
+  }
+  if (entry.file) {
+    return { file: entry.file };
+  }
+  throw new Error('Файл недоступен для чтения.');
+}
+
+export async function saveTextToHandle(
   handle: FileSystemFileHandleLike,
   content: string
 ): Promise<boolean> {
@@ -167,7 +262,7 @@ export async function saveJsonToHandle(
   }
 }
 
-export async function pickSaveJsonHandle(
+export async function pickSaveEncHandle(
   suggestedName: string
 ): Promise<FileSystemFileHandleLike | null | 'unsupported'> {
   const win = window as PickerWindow;
@@ -177,7 +272,7 @@ export async function pickSaveJsonHandle(
   try {
     const handle = await win.showSaveFilePicker({
       suggestedName,
-      types: JSON_TYPES,
+      types: ENC_SAVE_TYPES,
     });
     return handle || null;
   } catch (err) {
@@ -185,124 +280,5 @@ export async function pickSaveJsonHandle(
       return null;
     }
     return 'unsupported';
-  }
-}
-
-// --- IndexedDB persistence for File System Access handles ---
-const IDB_NAME = 'netmatrix_fs_handles_v1';
-const IDB_STORE = 'handles';
-const DIR_KEY = '__dir__';
-const FILE_PREFIX = 'file:';
-
-function openHandlesDb(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    try {
-      const req = indexedDB.open(IDB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(IDB_STORE)) {
-          db.createObjectStore(IDB_STORE);
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
-export async function saveStoredFileHandle(
-  envId: string,
-  handle: FileSystemFileHandleLike
-): Promise<void> {
-  const db = await openHandlesDb();
-  if (!db) return;
-  try {
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put(handle, `${FILE_PREFIX}${envId}`);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-  } catch {
-    // ignore
-  } finally {
-    db.close();
-  }
-}
-
-export async function removeStoredFileHandle(envId: string): Promise<void> {
-  const db = await openHandlesDb();
-  if (!db) return;
-  try {
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).delete(`${FILE_PREFIX}${envId}`);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-  } catch {
-    // ignore
-  } finally {
-    db.close();
-  }
-}
-
-export async function saveStoredDirHandle(
-  handle: FileSystemDirectoryHandleLike
-): Promise<void> {
-  const db = await openHandlesDb();
-  if (!db) return;
-  try {
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put(handle, DIR_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-  } catch {
-    // ignore
-  } finally {
-    db.close();
-  }
-}
-
-export async function loadStoredHandles(): Promise<{
-  dirHandle: FileSystemDirectoryHandleLike | null;
-  fileHandles: Record<string, FileSystemFileHandleLike>;
-}> {
-  const db = await openHandlesDb();
-  if (!db) return { dirHandle: null, fileHandles: {} };
-  try {
-    return await new Promise((resolve) => {
-      const tx = db.transaction(IDB_STORE, 'readonly');
-      const store = tx.objectStore(IDB_STORE);
-      const req = store.openCursor();
-      let dirHandle: FileSystemDirectoryHandleLike | null = null;
-      const fileHandles: Record<string, FileSystemFileHandleLike> = {};
-
-      req.onsuccess = () => {
-        const cursor = req.result;
-        if (cursor) {
-          const key = String(cursor.key);
-          if (key === DIR_KEY) {
-            dirHandle = cursor.value as FileSystemDirectoryHandleLike;
-          } else if (key.startsWith(FILE_PREFIX)) {
-            fileHandles[key.slice(FILE_PREFIX.length)] =
-              cursor.value as FileSystemFileHandleLike;
-          }
-          cursor.continue();
-        } else {
-          resolve({ dirHandle, fileHandles });
-        }
-      };
-      req.onerror = () => resolve({ dirHandle: null, fileHandles: {} });
-    });
-  } catch {
-    return { dirHandle: null, fileHandles: {} };
-  } finally {
-    db.close();
   }
 }

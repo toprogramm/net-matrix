@@ -52,49 +52,6 @@ export function resolveEndpoint(
   };
 }
 
-export function generateMarkdownReport(env: NetEnvironment): string {
-  const lines: string[] = [];
-  lines.push(`# Матрица сетевой связности: ${env.name}`);
-  if (env.description) {
-    lines.push('', env.description);
-  }
-  lines.push('', `Обновлено: ${new Date(env.updatedAt).toLocaleString('ru-RU')}`);
-
-  lines.push('', '## 1. Пулы устройств и адресное пространство', '');
-  lines.push('| Пул | VLAN | Подсеть | Хосты (IP / Hostname) |');
-  lines.push('| --- | --- | --- | --- |');
-  for (const pool of env.pools) {
-    const hosts =
-      pool.hosts.length > 0
-        ? pool.hosts
-            .map((h) => (h.hostname ? `\`${h.ip}\` (${h.hostname})` : `\`${h.ip}\``))
-            .join('<br>')
-        : '—';
-    lines.push(
-      `| ${escapeMd(pool.name)} | ${escapeMd(pool.vlan || '—')} | ${escapeMd(pool.subnet || '—')} | ${hosts} |`
-    );
-  }
-
-  lines.push('', '## 2. Матрица сетевых доступов', '');
-  lines.push('| # | Группа | Откуда (Пул / VLAN / Адрес) | Куда (Пул / VLAN / Адрес) | Протокол | Порты | Назначение | К исполнению | Проверено |');
-  lines.push('| :---: | --- | --- | --- | --- | --- | --- | :---: | :---: |');
-  env.rules.forEach((rule, idx) => {
-    const src = resolveEndpoint(rule.source, env.pools);
-    const dst = resolveEndpoint(rule.destination, env.pools);
-    const srcText = `${src.title}${src.vlan !== '—' ? ` [${src.vlan}]` : ''} (${src.address})`;
-    const dstText = `${dst.title}${dst.vlan !== '—' ? ` [${dst.vlan}]` : ''} (${dst.address})`;
-    lines.push(
-      `| ${idx + 1} | ${escapeMd(rule.group || '—')} | ${escapeMd(srcText)} | ${escapeMd(dstText)} | ${rule.protocol} | ${escapeMd(rule.ports)} | ${escapeMd(rule.purpose)} | ${rule.ignored ? '⏭️ Игнор' : rule.done ? '✅' : '⬜'} | ${rule.ignored ? '—' : rule.verified ? '✅' : '⬜'} |`
-    );
-  });
-
-  return lines.join('\n');
-}
-
-function escapeMd(value: string): string {
-  return value.replace(/\|/g, '\\|').replace(/\n/g, ' ');
-}
-
 function escapeCsv(value: string): string {
   if (/[",;\n]/.test(value)) {
     return `"${value.replace(/"/g, '""')}"`;

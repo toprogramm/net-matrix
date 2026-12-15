@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { X, Copy, Check, Terminal, CheckCircle2, AlertTriangle, Radio } from 'lucide-react';
 import { ConnectivityRule, DevicePool } from '../types';
 import {
@@ -20,9 +20,6 @@ interface CheckModalProps {
 
 type ModalMode = 'client' | 'listener';
 
-const TOOL_KEY = 'netmatrix_check_tool_v1';
-const OS_KEY = 'netmatrix_check_os_v1';
-const LISTENER_TIMEOUT_KEY = 'netmatrix_listener_timeout_v1';
 const TIMEOUT_PRESETS = [5, 15, 30, 60];
 
 const TOOLS: { id: CheckTool; label: string; linuxHint: string; winHint: string }[] = [
@@ -33,80 +30,18 @@ const TOOLS: { id: CheckTool; label: string; linuxHint: string; winHint: string 
   { id: 'telnet', label: 'telnet', linuxHint: 'timeout + telnet', winHint: 'по одной строке' },
 ];
 
-function loadInitialOS(): CheckOS {
-  try {
-    const saved = localStorage.getItem(OS_KEY);
-    if (saved === 'linux' || saved === 'windows') return saved;
-  } catch {
-    // ignore
-  }
-  return 'windows';
-}
-
-function loadInitialTool(): CheckTool {
-  try {
-    const saved = localStorage.getItem(TOOL_KEY);
-    if (
-      saved === 'tnc' ||
-      saved === 'ps-udp' ||
-      saved === 'nc' ||
-      saved === 'telnet' ||
-      saved === 'curl'
-    ) {
-      return saved;
-    }
-  } catch {
-    // ignore
-  }
-  return 'tnc';
-}
-
-function loadInitialListenerTimeout(): number {
-  try {
-    const saved = Number(localStorage.getItem(LISTENER_TIMEOUT_KEY));
-    if (Number.isFinite(saved) && saved >= 1 && saved <= 1440) return Math.round(saved);
-  } catch {
-    // ignore
-  }
-  return 15;
-}
-
 export function CheckModal({ rule, pools, onClose, onMarkVerified }: CheckModalProps) {
   const [mode, setMode] = useState<ModalMode>('client');
-  const [os, setOs] = useState<CheckOS>(loadInitialOS);
-  const [tool, setTool] = useState<CheckTool>(loadInitialTool);
+  const [os, setOs] = useState<CheckOS>('windows');
+  const [tool, setTool] = useState<CheckTool>('tnc');
   const initialTargets = extractTargets(rule, pools);
   const [targetInput, setTargetInput] = useState(initialTargets.join(', '));
   const [portsInput, setPortsInput] = useState(rule.ports || '443');
-  const [listenerTimeout, setListenerTimeout] = useState<number>(loadInitialListenerTimeout);
+  const [listenerTimeout, setListenerTimeout] = useState<number>(15);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const src = resolveEndpoint(rule.source, pools);
   const dst = resolveEndpoint(rule.destination, pools);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LISTENER_TIMEOUT_KEY, String(listenerTimeout));
-    } catch {
-      // ignore
-    }
-  }, [listenerTimeout]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(OS_KEY, os);
-    } catch {
-      // ignore
-    }
-  }, [os]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(TOOL_KEY, tool);
-    } catch {
-      // ignore
-    }
-  }, [tool]);
 
   const parsedTargets = targetInput
     .split(/[,;\n]+/)
