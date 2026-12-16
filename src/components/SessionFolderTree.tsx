@@ -58,6 +58,7 @@ interface SessionFolderTreeProps {
   onRefresh?: () => void;
   onChangeFolder: () => void;
   onClearFolder: () => void;
+  onCloseDrawer?: () => void;
   compact?: boolean;
 }
 
@@ -68,6 +69,7 @@ export function SessionFolderTree({
   onRefresh,
   onChangeFolder,
   onClearFolder,
+  onCloseDrawer,
   compact = false,
 }: SessionFolderTreeProps) {
   const [search, setSearch] = useState('');
@@ -162,8 +164,10 @@ export function SessionFolderTree({
 
   return (
     <div
-      className={`flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${
-        compact ? 'h-full' : 'shadow-sm'
+      className={`flex flex-col bg-white dark:bg-slate-900 ${
+        compact
+          ? 'h-full'
+          : 'rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm'
       }`}
     >
       {/* Header */}
@@ -201,11 +205,15 @@ export function SessionFolderTree({
           </button>
           <button
             type="button"
-            onClick={onClearFolder}
-            title="Закрыть папку и очистить дерево из RAM"
-            className="rounded-md p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+            onClick={onCloseDrawer ?? onClearFolder}
+            title={
+              onCloseDrawer
+                ? 'Свернуть панель (Esc)'
+                : 'Закрыть папку и очистить дерево из RAM'
+            }
+            className="rounded-md p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
       </div>
@@ -227,7 +235,11 @@ export function SessionFolderTree({
       )}
 
       {/* Tree list */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-0.5 max-h-[60vh]">
+      <div
+        className={`flex-1 overflow-y-auto p-2 space-y-0.5 ${
+          compact ? '' : 'max-h-[60vh]'
+        }`}
+      >
         {filteredEntries.length === 0 ? (
           <div className="px-3 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
             {folder.entries.length === 0
@@ -238,6 +250,18 @@ export function SessionFolderTree({
           renderNode(tree, 0)
         )}
       </div>
+
+      {onCloseDrawer && (
+        <div className="border-t border-slate-200 dark:border-slate-800 px-3 py-2 flex items-center justify-end">
+          <button
+            type="button"
+            onClick={onClearFolder}
+            className="text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+          >
+            Очистить дерево из RAM и закрыть папку
+          </button>
+        </div>
+      )}
     </div>
   );
 }

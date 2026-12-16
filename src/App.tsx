@@ -84,7 +84,7 @@ function defaultEncFileNameFromEnv(env: NetEnvironment): string {
 export default function App() {
   const [session, setSession] = useState<UnlockedSession | null>(null);
   const [sessionFolder, setSessionFolder] = useState<SessionFolder | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
   const [preselectedEntry, setPreselectedEntry] = useState<SessionFolderEntry | null>(null);
   const [pendingSwitchEntry, setPendingSwitchEntry] = useState<SessionFolderEntry | null>(null);
 
@@ -120,6 +120,17 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [session?.isDirty]);
 
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSidebarOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sidebarOpen]);
+
   const showToast = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast(null), 3000);
@@ -138,7 +149,7 @@ export default function App() {
     if (picked !== 'unsupported') {
       const scanned = await scanDirectoryHandle(picked);
       setSessionFolder(scanned);
-      setSidebarOpen(true);
+      if (session) setSidebarOpen(true);
       showToast(`Папка «${scanned.rootName}»: найдено файлов — ${scanned.entries.length}`);
       return;
     }
@@ -150,7 +161,7 @@ export default function App() {
     const folder = buildSessionFolderFromFileList(files);
     if (!folder) return;
     setSessionFolder(folder);
-    setSidebarOpen(true);
+    if (session) setSidebarOpen(true);
     showToast(`Папка «${folder.rootName}»: найдено файлов — ${folder.entries.length}`);
   };
 
@@ -166,8 +177,11 @@ export default function App() {
   };
 
   const handleClearFolder = () => {
-    setSessionFolder(null);
+    setSidebarOpen(false);
     setPreselectedEntry(null);
+    window.setTimeout(() => {
+      setSessionFolder(null);
+    }, 300);
   };
 
   const performSwitchToEntry = async (entry: SessionFolderEntry) => {
@@ -209,8 +223,10 @@ export default function App() {
 
   const handleSidebarSelectEntry = (entry: SessionFolderEntry) => {
     if (session?.relativePath && session.relativePath === entry.relativePath) {
+      setSidebarOpen(false);
       return;
     }
+    setSidebarOpen(false);
     if (session?.isDirty) {
       setPendingSwitchEntry(entry);
       return;
@@ -767,25 +783,9 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content + Optional Session Folder Sidebar */}
-      <main className="mx-auto w-full max-w-[1720px] flex-1 px-4 sm:px-6 py-5">
-        <div className="flex flex-col lg:flex-row gap-4 items-start">
-          {sessionFolder && sidebarOpen && (
-            <aside className="no-print w-full lg:w-64 shrink-0 lg:sticky lg:top-28">
-              <SessionFolderTree
-                folder={sessionFolder}
-                activeRelativePath={session.relativePath}
-                onSelectEntry={handleSidebarSelectEntry}
-                onRefresh={() => void handleRefreshFolder()}
-                onChangeFolder={() => void handlePickFolder()}
-                onClearFolder={handleClearFolder}
-                compact
-              />
-            </aside>
-          )}
-
-          <div className="min-w-0 flex-1 w-full space-y-4">
-            {/* Session Security & Save Target Bar */}
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-[1720px] flex-1 px-4 sm:px-6 py-5 space-y-4">
+        {/* Session Security & Save Target Bar */}
             <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 px-3.5 py-2 text-xs shadow-xs">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
                 {session.sessionKey ? (
@@ -858,16 +858,47 @@ export default function App() {
                 }
               />
             )}
-            {activeTab === 'export' && (
-              <ExportView
-                env={visibleEnv}
-                fullEnv={activeEnv}
-                onSaveEnc={() => void handleSave()}
-              />
-            )}
-          </div>
-        </div>
+        {activeTab === 'export' && (
+          <ExportView
+            env={visibleEnv}
+            fullEnv={activeEnv}
+            onSaveEnc={() => void handleSave()}
+          />
+        )}
       </main>
+
+      {/* Slide-over Session Folder Drawer (overlay, does not reflow content) */}
+      {sessionFolder && (
+        <div
+          className={`no-print fixed inset-0 z-40 transition-opacity duration-300 ease-in-out ${
+            sidebarOpen
+              ? 'opacity-100 pointer-events-auto'
+              : 'opacity-0 pointer-events-none'
+          }`}
+          aria-hidden={!sidebarOpen}
+        >
+          <div
+            onClick={() => setSidebarOpen(false)}
+            className="absolute inset-0 bg-slate-950/45 backdrop-blur-[1px]"
+          />
+          <aside
+            className={`absolute inset-y-0 left-0 w-80 max-w-[85vw] border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl transform transition-transform duration-300 ease-in-out ${
+              sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+            }`}
+          >
+            <SessionFolderTree
+              folder={sessionFolder}
+              activeRelativePath={session.relativePath}
+              onSelectEntry={handleSidebarSelectEntry}
+              onRefresh={() => void handleRefreshFolder()}
+              onChangeFolder={() => void handlePickFolder()}
+              onClearFolder={handleClearFolder}
+              onCloseDrawer={() => setSidebarOpen(false)}
+              compact
+            />
+          </aside>
+        </div>
+      )}
 
       {/* Edit / Rename Environment Modal */}
       {editingEnv && (
