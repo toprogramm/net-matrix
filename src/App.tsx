@@ -35,13 +35,17 @@ import { downloadTextFile } from './utils/export';
 import {
   encryptEnvironment,
   encryptWithNewPassword,
+  isEncryptedEnvelope,
   serializeEnvelope,
   SessionCryptoKey,
 } from './utils/crypto';
 import { normalizeEnvironmentForSave, parseEnvironmentJsonText } from './utils/envSchema';
 import {
   buildSessionFolderFromFileList,
+  ensureWritePermission,
   FileSystemFileHandleLike,
+  isFileProtocol,
+  isFileSystemAccessAvailable,
   pickDirectoryHandle,
   pickSaveEncHandle,
   readSessionFolderEntryFile,
@@ -59,8 +63,30 @@ interface UnlockedSession {
   fileHandle: FileSystemFileHandleLike | null;
   fileName: string;
   relativePath?: string;
+  sourceOrigin: 'file' | 'created' | 'json-import';
   isDirty: boolean;
-  lastSaved?: { target: string; at: string };
+  lastSaved?: {
+    target: string;
+    at: string;
+    mode: 'direct' | 'picker' | 'download';
+    sizeBytes?: number;
+  };
+}
+
+function formatBytes(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} Б`;
+  return `${(bytes / 1024).toFixed(1)} КБ`;
+}
+
+function validateSerializedEnc(serialized: string): void {
+  if (!serialized || serialized.trim().length === 0) {
+    throw new Error('Ошибка шифрования: получен пустой буфер .enc (0 байт).');
+  }
+  const parsed: unknown = JSON.parse(serialized);
+  if (!isEncryptedEnvelope(parsed)) {
+    throw new Error('Ошибка шифрования: сформирован некорректный конверт .enc.');
+  }
 }
 
 function isRuleUsingHiddenPool(rule: ConnectivityRule, hiddenPoolIds: Set<string>): boolean {
@@ -100,6 +126,8 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   const dirInputRef = useRef<HTMLInputElement>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const pendingSaveAsRef = useRef<boolean>(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -131,9 +159,15 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [sidebarOpen]);
 
-  const showToast = (msg: string) => {
+  const showToast = (msg: string, durationMs: number = 3500) => {
     setToast(msg);
-    window.setTimeout(() => setToast(null), 3000);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, durationMs);
   };
 
   const formatTimeNow = () =>
@@ -212,6 +246,7 @@ export default function App() {
         fileHandle: null,
         fileName: toEncFileName(file.name),
         relativePath: entry.relativePath,
+        sourceOrigin: 'json-import',
         isDirty: true,
       });
       setActiveTab('matrix');
@@ -245,37 +280,21 @@ export default function App() {
     });
   };
 
-  const writeEncContentToDisk = async (
-    content: string,
-    suggestedName: string,
-    existingHandle: FileSystemFileHandleLike | null
-  ): Promise<{ saved: boolean; targetName: string; handle: FileSystemFileHandleLike | null }> => {
-    if (existingHandle) {
-      const ok = await saveTextToHandle(existingHandle, content);
-      if (ok) {
-        return { saved: true, targetName: existingHandle.name, handle: existingHandle };
-      }
+  const refreshOpenFolderIfNeeded = () => {
+    if (sessionFolder?.dirHandle) {
+      void scanDirectoryHandle(sessionFolder.dirHandle)
+        .then(setSessionFolder)
+        .catch(() => {});
     }
-
-    const picked = await pickSaveEncHandle(suggestedName);
-    if (picked === null) {
-      return { saved: false, targetName: suggestedName, handle: existingHandle };
-    }
-    if (picked !== 'unsupported') {
-      const ok = await saveTextToHandle(picked, content);
-      if (ok) {
-        return { saved: true, targetName: picked.name, handle: picked };
-      }
-    }
-
-    downloadTextFile(suggestedName, content, 'application/octet-stream');
-    return { saved: true, targetName: suggestedName, handle: null };
   };
 
-  const handleSave = async () => {
+  const handleSave = async (options?: { forceSaveAs?: boolean }) => {
     if (!session || isSaving) return;
 
+    const forceSaveAs = Boolean(options?.forceSaveAs);
+
     if (!session.sessionKey) {
+      pendingSaveAsRef.current = forceSaveAs;
       setPasswordModalMode('set');
       return;
     }
@@ -283,34 +302,154 @@ export default function App() {
     setIsSaving(true);
     try {
       const normalizedEnv = normalizeEnvironmentForSave(session.env);
-      const envelope = await encryptEnvironment(normalizedEnv, session.sessionKey);
-      const serialized = serializeEnvelope(envelope);
       const targetName =
         session.fileHandle?.name || session.fileName || defaultEncFileNameFromEnv(normalizedEnv);
+      const directHandle = !forceSaveAs ? session.fileHandle : null;
 
-      const res = await writeEncContentToDisk(serialized, targetName, session.fileHandle);
-      if (!res.saved) return;
+      // 1. Файл был открыт из файловой системы (есть handle) — сохраняем напрямую в этот же файл
+      if (directHandle) {
+        // Запрашиваем/проверяем разрешение на запись ДО асинхронного шифрования,
+        // пока активен user gesture клика / Ctrl+S.
+        const perm = await ensureWritePermission(directHandle);
+        if (perm === 'denied') {
+          showToast(
+            'Сохранение отменено: нет разрешения на запись в открытый файл. Разрешите запись или используйте «Сохранить как…».',
+            5500
+          );
+          return;
+        }
 
+        const envelope = await encryptEnvironment(normalizedEnv, session.sessionKey);
+        const serialized = serializeEnvelope(envelope);
+        validateSerializedEnc(serialized);
+
+        const writeRes = await saveTextToHandle(directHandle, serialized, {
+          skipPermissionCheck: perm === 'granted',
+        });
+
+        if (!writeRes.ok) {
+          showToast(
+            `Не удалось перезаписать ${directHandle.name}: ${
+              writeRes.errorMessage || 'ошибка доступа к файлу'
+            } Используйте «Сохранить как…».`,
+            7000
+          );
+          return;
+        }
+
+        const at = formatTimeNow();
+        setSession((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            env: normalizedEnv,
+            fileHandle: directHandle,
+            fileName: directHandle.name,
+            sourceOrigin: 'file',
+            isDirty: false,
+            lastSaved: {
+              target: directHandle.name,
+              at,
+              mode: 'direct',
+              sizeBytes: writeRes.bytesWritten,
+            },
+          };
+        });
+        refreshOpenFolderIfNeeded();
+        const sizeLabel = formatBytes(writeRes.bytesWritten);
+        showToast(
+          `Сохранено в ${directHandle.name}${sizeLabel ? ` (${sizeLabel})` : ''}`
+        );
+        return;
+      }
+
+      // 2. Новый/созданный файл, импорт .json, явный «Сохранить как…» или режим без handle
+      // Шифруем и валидируем данные в RAM ДО вызова showSaveFilePicker,
+      // чтобы на Windows диалог сохранения не успел обнулить файл при ошибке.
+      const envelope = await encryptEnvironment(normalizedEnv, session.sessionKey);
+      const serialized = serializeEnvelope(envelope);
+      validateSerializedEnc(serialized);
+
+      const pickRes = await pickSaveEncHandle(targetName, sessionFolder?.dirHandle);
+      if (pickRes.status === 'cancelled') {
+        return;
+      }
+      if (pickRes.status === 'gesture-expired') {
+        showToast('Нажмите «Сохранить» ещё раз для открытия окна выбора файла.', 5000);
+        return;
+      }
+
+      if (pickRes.status === 'picked') {
+        const writeRes = await saveTextToHandle(pickRes.handle, serialized, {
+          skipPermissionCheck: true,
+        });
+        if (!writeRes.ok) {
+          showToast(
+            `Не удалось записать ${pickRes.handle.name}: ${
+              writeRes.errorMessage || 'ошибка записи на диск'
+            }`,
+            7000
+          );
+          return;
+        }
+
+        const at = formatTimeNow();
+        setSession((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            env: normalizedEnv,
+            fileHandle: pickRes.handle,
+            fileName: pickRes.handle.name,
+            sourceOrigin: 'file',
+            isDirty: false,
+            lastSaved: {
+              target: pickRes.handle.name,
+              at,
+              mode: 'picker',
+              sizeBytes: writeRes.bytesWritten,
+            },
+          };
+        });
+        refreshOpenFolderIfNeeded();
+        const sizeLabel = formatBytes(writeRes.bytesWritten);
+        showToast(
+          `Зашифровано и сохранено в ${pickRes.handle.name}${sizeLabel ? ` (${sizeLabel})` : ''}`
+        );
+        return;
+      }
+
+      // 3. Фолбэк для file:// и браузеров без File System Access API (скачивание через Blob)
+      const bytesWritten = downloadTextFile(targetName, serialized, 'application/octet-stream');
       const at = formatTimeNow();
       setSession((prev) => {
         if (!prev) return prev;
         return {
           ...prev,
           env: normalizedEnv,
-          fileHandle: res.handle,
-          fileName: res.targetName,
+          fileHandle: null,
+          fileName: targetName,
           isDirty: false,
-          lastSaved: { target: res.targetName, at },
+          lastSaved: {
+            target: targetName,
+            at,
+            mode: 'download',
+            sizeBytes: bytesWritten,
+          },
         };
       });
-      if (sessionFolder?.dirHandle) {
-        void scanDirectoryHandle(sessionFolder.dirHandle)
-          .then(setSessionFolder)
-          .catch(() => {});
-      }
-      showToast(`Зашифровано и сохранено в ${res.targetName}`);
+      const sizeLabel = formatBytes(bytesWritten);
+      showToast(
+        isFileProtocol()
+          ? `Файл ${targetName} (${sizeLabel}) скачан. Для прямой перезаписи на Windows запускайте через http://127.0.0.1`
+          : `Зашифровано и скачано в ${targetName} (${sizeLabel})`,
+        5000
+      );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Ошибка при шифровании и сохранении .enc');
+      showToast(
+        err instanceof Error ? err.message : 'Ошибка при шифровании и сохранении .enc',
+        6000
+      );
     } finally {
       setIsSaving(false);
     }
@@ -319,40 +458,166 @@ export default function App() {
   const handlePasswordModalConfirm = async (newPassword: string) => {
     if (!session) return;
     const normalizedEnv = normalizeEnvironmentForSave(session.env);
-    const { envelope, sessionKey } = await encryptWithNewPassword(normalizedEnv, newPassword);
-    const serialized = serializeEnvelope(envelope);
     const targetName =
       session.fileHandle?.name || session.fileName || defaultEncFileNameFromEnv(normalizedEnv);
+    const forceSaveAs = pendingSaveAsRef.current;
+    const directHandle = !forceSaveAs ? session.fileHandle : null;
 
-    const res = await writeEncContentToDisk(serialized, targetName, session.fileHandle);
-    if (!res.saved) {
+    // 1. Если меняем пароль у уже открытого файла с handle — проверяем права ДО тяжёлого PBKDF2
+    if (directHandle) {
+      const perm = await ensureWritePermission(directHandle);
+      if (perm === 'denied') {
+        throw new Error(
+          'Нет разрешения на запись в открытый файл. Разрешите запись или отмените операцию.'
+        );
+      }
+    }
+
+    // 2. Генерируем новые salt + IV, выводим CryptoKey (PBKDF2 600k) и шифруем в RAM
+    const { envelope, sessionKey } = await encryptWithNewPassword(normalizedEnv, newPassword);
+    const serialized = serializeEnvelope(envelope);
+    validateSerializedEnc(serialized);
+
+    const wasChange = passwordModalMode === 'change';
+
+    // 3a. Прямая перезапись открытого файла
+    if (directHandle) {
+      const writeRes = await saveTextToHandle(directHandle, serialized, {
+        skipPermissionCheck: true,
+      });
+      if (!writeRes.ok) {
+        throw new Error(
+          writeRes.errorMessage || `Не удалось записать файл ${directHandle.name} на диск.`
+        );
+      }
+
+      const at = formatTimeNow();
+      pendingSaveAsRef.current = false;
+      setSession((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          env: normalizedEnv,
+          sessionKey,
+          fileHandle: directHandle,
+          fileName: directHandle.name,
+          sourceOrigin: 'file',
+          isDirty: false,
+          lastSaved: {
+            target: directHandle.name,
+            at,
+            mode: 'direct',
+            sizeBytes: writeRes.bytesWritten,
+          },
+        };
+      });
+      refreshOpenFolderIfNeeded();
+      setPasswordModalMode(null);
+      const sizeLabel = formatBytes(writeRes.bytesWritten);
+      showToast(
+        wasChange
+          ? `Пароль обновлён, файл сохранён в ${directHandle.name}${sizeLabel ? ` (${sizeLabel})` : ''}`
+          : `Зашифровано и сохранено в ${directHandle.name}${sizeLabel ? ` (${sizeLabel})` : ''}`
+      );
+      return;
+    }
+
+    // 3b. Созданный файл / импорт .json / «Сохранить как…» — показываем выбор места сохранения
+    const pickRes = await pickSaveEncHandle(targetName, sessionFolder?.dirHandle);
+    if (pickRes.status === 'cancelled') {
       throw new Error('Сохранение файла было отменено.');
     }
 
+    if (pickRes.status === 'gesture-expired') {
+      // PBKDF2 600k на медленном ПК мог занять > 5 сек и истёк user gesture для showSaveFilePicker.
+      // Сохраняем выведенный sessionKey в RAM, чтобы повторное нажатие «Сохранить» сразу открыло диалог.
+      pendingSaveAsRef.current = false;
+      setSession((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          env: normalizedEnv,
+          sessionKey,
+          isDirty: true,
+        };
+      });
+      setPasswordModalMode(null);
+      showToast(
+        'Пароль задан в RAM. Нажмите «Сохранить» ещё раз, чтобы выбрать куда сохранить файл .enc.',
+        6000
+      );
+      return;
+    }
+
+    if (pickRes.status === 'picked') {
+      const writeRes = await saveTextToHandle(pickRes.handle, serialized, {
+        skipPermissionCheck: true,
+      });
+      if (!writeRes.ok) {
+        throw new Error(
+          writeRes.errorMessage || `Не удалось записать файл ${pickRes.handle.name} на диск.`
+        );
+      }
+
+      const at = formatTimeNow();
+      pendingSaveAsRef.current = false;
+      setSession((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          env: normalizedEnv,
+          sessionKey,
+          fileHandle: pickRes.handle,
+          fileName: pickRes.handle.name,
+          sourceOrigin: 'file',
+          isDirty: false,
+          lastSaved: {
+            target: pickRes.handle.name,
+            at,
+            mode: 'picker',
+            sizeBytes: writeRes.bytesWritten,
+          },
+        };
+      });
+      refreshOpenFolderIfNeeded();
+      setPasswordModalMode(null);
+      const sizeLabel = formatBytes(writeRes.bytesWritten);
+      showToast(
+        wasChange
+          ? `Пароль обновлён, файл сохранён в ${pickRes.handle.name}${sizeLabel ? ` (${sizeLabel})` : ''}`
+          : `Зашифровано и сохранено в ${pickRes.handle.name}${sizeLabel ? ` (${sizeLabel})` : ''}`
+      );
+      return;
+    }
+
+    // 3c. Фолбэк (file:// или браузер без File System Access API)
+    const bytesWritten = downloadTextFile(targetName, serialized, 'application/octet-stream');
     const at = formatTimeNow();
+    pendingSaveAsRef.current = false;
     setSession((prev) => {
       if (!prev) return prev;
       return {
         ...prev,
         env: normalizedEnv,
         sessionKey,
-        fileHandle: res.handle,
-        fileName: res.targetName,
+        fileHandle: null,
+        fileName: targetName,
         isDirty: false,
-        lastSaved: { target: res.targetName, at },
+        lastSaved: {
+          target: targetName,
+          at,
+          mode: 'download',
+          sizeBytes: bytesWritten,
+        },
       };
     });
-    if (sessionFolder?.dirHandle) {
-      void scanDirectoryHandle(sessionFolder.dirHandle)
-        .then(setSessionFolder)
-        .catch(() => {});
-    }
-    const wasChange = passwordModalMode === 'change';
     setPasswordModalMode(null);
+    const sizeLabel = formatBytes(bytesWritten);
     showToast(
       wasChange
-        ? `Пароль обновлён, файл сохранён в ${res.targetName}`
-        : `Зашифровано и сохранено в ${res.targetName}`
+        ? `Пароль обновлён, файл ${targetName} (${sizeLabel}) скачан`
+        : `Зашифровано и скачано в ${targetName} (${sizeLabel})`,
+      5000
     );
   };
 
@@ -519,22 +784,28 @@ export default function App() {
               fileHandle: handle ?? null,
               fileName: toEncFileName(fileName),
               relativePath,
+              sourceOrigin: 'file',
               isDirty: false,
             });
             setActiveTab('matrix');
             showToast(`Окружение «${env.name}» расшифровано в RAM`);
           }}
-          onUnlockPlainJson={({ env, fileName, relativePath }) => {
+          onUnlockPlainJson={({ env, fileName, relativePath, sourceOrigin }) => {
             setSession({
               env,
               sessionKey: null,
               fileHandle: null,
               fileName: toEncFileName(fileName || defaultEncFileNameFromEnv(env)),
               relativePath,
+              sourceOrigin,
               isDirty: true,
             });
             setActiveTab('matrix');
-            showToast(`Открыто «${env.name}» — при сохранении задайте пароль для .enc`);
+            showToast(
+              sourceOrigin === 'created'
+                ? `Создано «${env.name}» — при сохранении задайте пароль и выберите место сохранения .enc`
+                : `Открыто «${env.name}» — при сохранении задайте пароль и выберите куда сохранить .enc`
+            );
           }}
         />
         {toast && (
@@ -799,17 +1070,36 @@ export default function App() {
                 </span>
                 <span
                   className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                    session.sessionKey
+                    session.sessionKey && session.fileHandle
                       ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                      : session.sessionKey
+                      ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
                       : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
                   }`}
                 >
-                  {session.sessionKey
-                    ? session.fileHandle
-                      ? 'AES-256-GCM · прямая перезапись'
-                      : 'AES-256-GCM · выбор файла / скачивание'
+                  {session.fileHandle
+                    ? 'AES-256-GCM · прямая перезапись файла'
+                    : isFileSystemAccessAvailable()
+                    ? session.sessionKey
+                      ? 'AES-256-GCM · выбор места при сохранении'
+                      : 'Новый / без пароля · выбор места при сохранении'
+                    : isFileProtocol()
+                    ? 'режим file:// · скачивание (для перезаписи нужен localhost)'
+                    : session.sessionKey
+                    ? 'AES-256-GCM · скачивание .enc'
                     : 'Без пароля · сохранится в .enc'}
                 </span>
+                {session.fileHandle && (
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => void handleSave({ forceSaveAs: true })}
+                    title="Сохранить зашифрованную копию в другое место или под другим именем"
+                    className="rounded-md border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                  >
+                    Сохранить как…
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
@@ -820,7 +1110,11 @@ export default function App() {
                 )}
                 {session.lastSaved ? (
                   <span className="text-emerald-700 dark:text-emerald-400 font-medium">
-                    Сохранено в {session.lastSaved.target} ({session.lastSaved.at})
+                    Сохранено в {session.lastSaved.target}
+                    {session.lastSaved.sizeBytes
+                      ? ` · ${formatBytes(session.lastSaved.sizeBytes)}`
+                      : ''}{' '}
+                    ({session.lastSaved.at})
                   </span>
                 ) : (
                   <span>Данные хранятся только в RAM</span>
@@ -993,7 +1287,10 @@ export default function App() {
           mode={passwordModalMode}
           targetFileName={effectiveTargetFile}
           onConfirm={handlePasswordModalConfirm}
-          onCancel={() => setPasswordModalMode(null)}
+          onCancel={() => {
+            pendingSaveAsRef.current = false;
+            setPasswordModalMode(null);
+          }}
         />
       )}
 

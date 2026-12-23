@@ -104,19 +104,50 @@ export function generateCsvReport(env: NetEnvironment): string {
   return '\uFEFF' + [headers.map(escapeCsv).join(';'), ...rows].join('\n');
 }
 
-export function downloadTextFile(filename: string, content: string, mimeType: string): void {
-  const blob = new Blob([content], { type: mimeType });
+const activeBlobUrls = new Set<string>();
+let unloadCleanupRegistered = false;
+
+function registerBlobCleanup() {
+  if (unloadCleanupRegistered || typeof window === 'undefined') return;
+  unloadCleanupRegistered = true;
+  window.addEventListener('pagehide', () => {
+    for (const url of activeBlobUrls) {
+      URL.revokeObjectURL(url);
+    }
+    activeBlobUrls.clear();
+  });
+}
+
+export function downloadTextFile(filename: string, content: string, mimeType: string): number {
+  const bytes = new TextEncoder().encode(content);
+  if (bytes.byteLength === 0) {
+    throw new Error('Попытка скачать пустой файл (0 байт) заблокирована.');
+  }
+  registerBlobCleanup();
+  const blob = new Blob([bytes], { type: mimeType });
   const url = URL.createObjectURL(blob);
+  activeBlobUrls.add(url);
+
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
   a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
-  a.remove();
-  // Не отзываем Blob URL синхронно: если браузер открывает диалог «Сохранить как»
-  // (например, при перезаписи существующего JSON), ранний revoke даёт файл 0 КБ.
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+
+  // Удаляем ссылку асинхронно и держим Blob URL 10 минут:
+  // на Windows при открытом системном диалоге «Сохранить как» (перезапись существующего файла)
+  // ранний revokeObjectURL приводит к сохранению пустого файла 0 КБ.
+  window.setTimeout(() => {
+    a.remove();
+  }, 1_000);
+  window.setTimeout(() => {
+    if (activeBlobUrls.delete(url)) {
+      URL.revokeObjectURL(url);
+    }
+  }, 10 * 60_000);
+
+  return bytes.byteLength;
 }
 
 export async function copyToClipboard(text: string): Promise<void> {
