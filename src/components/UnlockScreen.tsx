@@ -26,7 +26,9 @@ import {
 } from '../utils/crypto';
 import { generateEnvId, parseEnvironmentJsonText } from '../utils/envSchema';
 import {
+  extractDroppedFileAndHandle,
   FileSystemFileHandleLike,
+  isFileProtocol,
   pickEnvFileWithHandle,
   readSessionFolderEntryFile,
   SessionFolder,
@@ -61,6 +63,7 @@ interface UnlockScreenProps {
     env: NetEnvironment;
     fileName: string;
     relativePath?: string;
+    sourceOrigin: 'created' | 'json-import';
   }) => void;
 }
 
@@ -148,6 +151,7 @@ export function UnlockScreen({
       env: validation.env,
       fileName: file.name,
       relativePath,
+      sourceOrigin: 'json-import',
     });
   };
 
@@ -227,6 +231,7 @@ export function UnlockScreen({
     onUnlockPlainJson({
       env,
       fileName: `${safeSlug}.enc`,
+      sourceOrigin: 'created',
     });
   };
 
@@ -243,10 +248,12 @@ export function UnlockScreen({
       onDrop={(e) => {
         e.preventDefault();
         setIsDragging(false);
-        const file = e.dataTransfer.files?.[0];
-        if (file) {
-          void handleSelectedFile(file);
-        }
+        const droppedPromise = extractDroppedFileAndHandle(e.dataTransfer);
+        void droppedPromise.then((res) => {
+          if (res) {
+            void handleSelectedFile(res.file, res.handle);
+          }
+        });
       }}
     >
       {/* Top Bar */}
@@ -523,6 +530,11 @@ export function UnlockScreen({
             <p className="text-center text-xs text-slate-500 dark:text-slate-400 px-2">
               Расшифрованная топология и статусы проверок хранятся исключительно в оперативной памяти (RAM).
             </p>
+            {isFileProtocol() && (
+              <div className="rounded-xl border border-amber-200 dark:border-amber-900/70 bg-amber-50/80 dark:bg-amber-950/30 px-3.5 py-2.5 text-[11px] leading-relaxed text-amber-800 dark:text-amber-200">
+                Открыто по протоколу <span className="font-mono font-semibold">file://</span> — браузер блокирует прямую перезапись файлов на диске (кнопка «Сохранить» будет скачивать файл). Для прямой перезаписи открытого <span className="font-mono">.enc</span> на Windows запускайте через локальный сервер (<span className="font-mono">http://127.0.0.1</span>, см. <span className="font-mono">WINDOWS_FILES_GUIDE.md</span>).
+              </div>
+            )}
           </div>
         </div>
       </main>

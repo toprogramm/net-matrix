@@ -14,7 +14,9 @@ export interface FileSystemFileHandleLike {
   kind?: 'file';
   name: string;
   getFile(): Promise<File>;
-  createWritable(): Promise<FileSystemWritableFileStreamLike>;
+  createWritable(options?: {
+    keepExistingData?: boolean;
+  }): Promise<FileSystemWritableFileStreamLike>;
   queryPermission?(desc?: PermissionDescriptorLike): Promise<PermissionStateLike>;
   requestPermission?(desc?: PermissionDescriptorLike): Promise<PermissionStateLike>;
 }
@@ -46,6 +48,21 @@ export interface SessionFolder {
   entries: SessionFolderEntry[];
 }
 
+export type WritePermissionState = 'granted' | 'denied' | 'error';
+
+export interface SaveToHandleResult {
+  ok: boolean;
+  bytesWritten?: number;
+  reason?: 'empty-content' | 'permission-denied' | 'write-failed' | 'zero-byte-verify';
+  errorMessage?: string;
+}
+
+export type PickSaveEncResult =
+  | { status: 'picked'; handle: FileSystemFileHandleLike }
+  | { status: 'cancelled' }
+  | { status: 'gesture-expired' }
+  | { status: 'unsupported' };
+
 interface PickerWindow extends Window {
   showOpenFilePicker?: (options?: {
     multiple?: boolean;
@@ -53,11 +70,18 @@ interface PickerWindow extends Window {
   }) => Promise<FileSystemFileHandleLike[]>;
   showSaveFilePicker?: (options?: {
     suggestedName?: string;
+    startIn?: FileSystemDirectoryHandleLike | FileSystemFileHandleLike | string;
     types?: { description: string; accept: Record<string, string[]> }[];
   }) => Promise<FileSystemFileHandleLike>;
   showDirectoryPicker?: (options?: {
     mode?: 'read' | 'readwrite';
   }) => Promise<FileSystemDirectoryHandleLike>;
+}
+
+interface DataTransferItemWithHandle extends DataTransferItem {
+  getAsFileSystemHandle?: () => Promise<
+    FileSystemFileHandleLike | FileSystemDirectoryHandleLike | null
+  >;
 }
 
 const ENV_OPEN_TYPES = [
@@ -75,6 +99,25 @@ const ENC_SAVE_TYPES = [
 ];
 
 const IGNORED_DIRS = new Set(['.git', 'node_modules', '.vscode', '.idea']);
+const WRITE_RETRY_DELAYS_MS = [0, 180, 400];
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+export function isFileProtocol(): boolean {
+  return typeof window !== 'undefined' && window.location.protocol === 'file:';
+}
+
+export function isFileSystemAccessAvailable(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (isFileProtocol()) return false;
+  const win = window as PickerWindow;
+  return (
+    typeof win.showOpenFilePicker === 'function' &&
+    typeof win.showSaveFilePicker === 'function'
+  );
+}
 
 function getSupportedExt(fileName: string): 'enc' | 'json' | null {
   const lower = fileName.toLowerCase();
@@ -94,19 +137,43 @@ function sortEntries(entries: SessionFolderEntry[]): SessionFolderEntry[] {
   });
 }
 
-async function ensureWritePermission(handle: FileSystemFileHandleLike): Promise<boolean> {
+function formatWriteError(err: unknown): string {
+  if (err instanceof DOMException) {
+    if (err.name === 'NotAllowedError') {
+      return 'Доступ на запись в файл запрещён браузером или ОС.';
+    }
+    if (err.name === 'NoModificationAllowedError' || err.name === 'InvalidStateError') {
+      return 'Файл заблокирован другой программой, OneDrive или антивирусом Windows.';
+    }
+    if (err.name === 'QuotaExceededError') {
+      return 'Недостаточно свободного места на диске.';
+    }
+    return `Ошибка записи (${err.name}): ${err.message}`;
+  }
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  return 'Не удалось записать файл на диск.';
+}
+
+export async function ensureWritePermission(
+  handle: FileSystemFileHandleLike | FileSystemDirectoryHandleLike
+): Promise<WritePermissionState> {
   try {
     if (typeof handle.queryPermission === 'function') {
       const current = await handle.queryPermission({ mode: 'readwrite' });
-      if (current === 'granted') return true;
+      if (current === 'granted') return 'granted';
     }
     if (typeof handle.requestPermission === 'function') {
       const requested = await handle.requestPermission({ mode: 'readwrite' });
-      return requested === 'granted';
+      return requested === 'granted' ? 'granted' : 'denied';
     }
-    return true;
-  } catch {
-    return false;
+    return 'granted';
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return 'denied';
+    }
+    return 'error';
   }
 }
 
@@ -131,6 +198,37 @@ export async function pickEnvFileWithHandle(): Promise<
     }
     return 'unsupported';
   }
+}
+
+/**
+ * Extracts both the dropped File and (on Chromium/Edge over localhost/https)
+ * its FileSystemFileHandle so Ctrl+S can overwrite the exact dropped .enc file.
+ * Must be invoked synchronously inside the drop event handler before any await.
+ */
+export function extractDroppedFileAndHandle(
+  dataTransfer: DataTransfer
+): Promise<{ file: File; handle?: FileSystemFileHandleLike } | null> {
+  const fallbackFile = dataTransfer.files?.[0] ?? null;
+  const firstItem = dataTransfer.items?.[0] as DataTransferItemWithHandle | undefined;
+  const handlePromise =
+    firstItem && typeof firstItem.getAsFileSystemHandle === 'function'
+      ? firstItem.getAsFileSystemHandle().catch(() => null)
+      : null;
+
+  return (async () => {
+    if (handlePromise) {
+      const entry = await handlePromise;
+      if (entry && entry.kind === 'file') {
+        try {
+          const file = await entry.getFile();
+          return { file, handle: entry };
+        } catch {
+          // fall through to fallbackFile
+        }
+      }
+    }
+    return fallbackFile ? { file: fallbackFile } : null;
+  })();
 }
 
 export async function pickDirectoryHandle(): Promise<
@@ -236,49 +334,165 @@ export async function readSessionFolderEntryFile(
   throw new Error('Файл недоступен для чтения.');
 }
 
+async function verifyWrittenSize(
+  handle: FileSystemFileHandleLike,
+  expectedBytes: number
+): Promise<'ok' | 'mismatch' | 'unreadable'> {
+  if (typeof handle.getFile !== 'function') return 'ok';
+  for (let i = 0; i < 2; i++) {
+    try {
+      if (i > 0) await delay(150);
+      const written = await handle.getFile();
+      if (written.size === expectedBytes && written.size > 0) {
+        return 'ok';
+      }
+      return 'mismatch';
+    } catch {
+      // Transient Windows Defender/OneDrive read lock right after close()
+    }
+  }
+  return 'unreadable';
+}
+
 export async function saveTextToHandle(
   handle: FileSystemFileHandleLike,
-  content: string
-): Promise<boolean> {
-  if (!content) return false;
-  let writable: FileSystemWritableFileStreamLike | null = null;
-  try {
-    const permitted = await ensureWritePermission(handle);
-    if (!permitted) return false;
-    const bytes = new TextEncoder().encode(content);
-    writable = await handle.createWritable();
-    await writable.write(bytes);
-    await writable.close();
-    return true;
-  } catch {
-    if (writable && typeof writable.abort === 'function') {
-      try {
-        await writable.abort();
-      } catch {
-        // ignore abort errors
+  content: string,
+  options?: { skipPermissionCheck?: boolean }
+): Promise<SaveToHandleResult> {
+  if (typeof content !== 'string' || content.length === 0) {
+    return {
+      ok: false,
+      reason: 'empty-content',
+      errorMessage: 'Попытка записать пустой файл (0 байт) заблокирована.',
+    };
+  }
+
+  const bytes = new TextEncoder().encode(content);
+  if (bytes.byteLength === 0) {
+    return {
+      ok: false,
+      reason: 'empty-content',
+      errorMessage: 'Буфер данных пуст (0 байт).',
+    };
+  }
+
+  if (!options?.skipPermissionCheck) {
+    const perm = await ensureWritePermission(handle);
+    if (perm !== 'granted') {
+      return {
+        ok: false,
+        reason: 'permission-denied',
+        errorMessage: 'Нет разрешения на запись в выбранный файл.',
+      };
+    }
+  }
+
+  let lastError: unknown = null;
+  let lastSizeMismatch = false;
+
+  for (let attempt = 0; attempt < WRITE_RETRY_DELAYS_MS.length; attempt++) {
+    if (attempt > 0) {
+      await delay(WRITE_RETRY_DELAYS_MS[attempt]);
+    }
+
+    let writable: FileSystemWritableFileStreamLike | null = null;
+    try {
+      writable = await handle.createWritable({ keepExistingData: false });
+      await writable.write(bytes);
+      await writable.close();
+      writable = null;
+
+      const check = await verifyWrittenSize(handle, bytes.byteLength);
+      if (check === 'mismatch') {
+        lastSizeMismatch = true;
+        continue;
+      }
+
+      return {
+        ok: true,
+        bytesWritten: bytes.byteLength,
+      };
+    } catch (err) {
+      lastError = err;
+      if (writable && typeof writable.abort === 'function') {
+        try {
+          await writable.abort();
+        } catch {
+          // ignore abort errors
+        }
+      }
+      if (err instanceof DOMException && err.name === 'NotAllowedError') {
+        return {
+          ok: false,
+          reason: 'permission-denied',
+          errorMessage: formatWriteError(err),
+        };
       }
     }
-    return false;
   }
+
+  if (lastSizeMismatch) {
+    return {
+      ok: false,
+      reason: 'zero-byte-verify',
+      errorMessage:
+        'Проверка после записи выявила несовпадение размера (возможен файл 0 КБ из-за блокировки OneDrive или антивируса Windows).',
+    };
+  }
+
+  return {
+    ok: false,
+    reason: 'write-failed',
+    errorMessage: formatWriteError(lastError),
+  };
 }
 
 export async function pickSaveEncHandle(
-  suggestedName: string
-): Promise<FileSystemFileHandleLike | null | 'unsupported'> {
+  suggestedName: string,
+  startIn?: FileSystemDirectoryHandleLike | FileSystemFileHandleLike
+): Promise<PickSaveEncResult> {
   const win = window as PickerWindow;
   if (typeof win.showSaveFilePicker !== 'function') {
-    return 'unsupported';
+    return { status: 'unsupported' };
   }
-  try {
-    const handle = await win.showSaveFilePicker({
+
+  const runPicker = (withStartIn: boolean) =>
+    win.showSaveFilePicker!({
       suggestedName,
       types: ENC_SAVE_TYPES,
+      ...(withStartIn && startIn ? { startIn } : {}),
     });
-    return handle || null;
+
+  try {
+    let handle: FileSystemFileHandleLike | undefined;
+    try {
+      handle = await runPicker(Boolean(startIn));
+    } catch (err) {
+      if (startIn && err instanceof TypeError) {
+        handle = await runPicker(false);
+      } else {
+        throw err;
+      }
+    }
+    return handle ? { status: 'picked', handle } : { status: 'cancelled' };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      return null;
+      return { status: 'cancelled' };
     }
-    return 'unsupported';
+    if (err instanceof DOMException && err.name === 'SecurityError') {
+      const userActivation = (
+        navigator as unknown as { userActivation?: { isActive?: boolean } }
+      ).userActivation;
+      const msg = err.message.toLowerCase();
+      const likelyGestureExpired =
+        !isFileProtocol() &&
+        (msg.includes('user gesture') ||
+          msg.includes('activation') ||
+          (userActivation !== undefined && userActivation.isActive === false));
+      if (likelyGestureExpired) {
+        return { status: 'gesture-expired' };
+      }
+    }
+    return { status: 'unsupported' };
   }
 }
